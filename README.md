@@ -17,14 +17,19 @@ A second opinion on every tool call your coding agent makes, before it runs.
   messages, the call and the policy.
 - The modes `observe`, `enforce` and `strict`; the policy is read again when
   its file changes.
+- Tools by name: `[tools] allow` and `deny`, for the tools (MCP's, say) that
+  neither read a path nor run a shell.
 - `thouhalt init`, `check`, `mode`, `log`, `install pi`.
+- `thouhalt replay`: judges the tool calls in pi's or Claude Code's session
+  files and says what the policy would have done, and what it leaves to the
+  model.
 - The pi extension (`integrations/pi/thouhalt.ts`): asks before every tool
   call and obeys. An "ask" is a confirm dialog, or a block where there is no
   terminal. Three denials in a row end the turn.
 
 ## Not built yet
 
-- `thouhalt replay` and the Claude Code hook.
+- The Claude Code hook, and `replay --compare`.
 - A project's own `.thouhalt.toml`.
 - The verdict cache.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
@@ -44,6 +49,18 @@ thouhalt log -f
 on the machine, and a gated session with no daemon to ask can run nothing
 (unless it last heard the daemon in observe mode, or `THOUHALT_FAIL=open`):
 do that only once the daemon is a service.
+
+Before enforcing anything, see what the policy makes of what your agents
+already did:
+
+```bash
+thouhalt replay ~/.claude/projects/-home-me-project --rules-only
+thouhalt replay ~/.pi/agent/sessions --limit 200 --out /tmp/replay.jsonl
+thouhalt log --log /tmp/replay.jsonl --decision deny
+```
+
+`--rules-only` asks no model and takes seconds. Without it, what the rules
+leave over is put to the classifier (`--limit` says how many at most).
 
 ```bash
 cargo test

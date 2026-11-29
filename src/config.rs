@@ -115,6 +115,12 @@ pub struct Tools {
     pub write: Vec<String>,
     #[serde(default)]
     pub shell: Vec<String>,
+    /// Tools that need no judging, by name; `*` is any run of characters.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// Tools that are never to run.
+    #[serde(default)]
+    pub deny: Vec<String>,
 }
 
 impl Default for Tools {
@@ -124,6 +130,8 @@ impl Default for Tools {
             read: list(&["read", "grep", "find", "ls", "glob"]),
             write: list(&["write", "edit", "multiedit", "notebookedit"]),
             shell: list(&["bash"]),
+            allow: vec![],
+            deny: vec![],
         }
     }
 }

@@ -40,7 +40,7 @@ pub fn judge(cfg: &Config, req: &Request) -> Verdict {
 }
 
 fn unavailable(reason: impl Into<String>) -> Verdict {
-    Verdict { decision: Decision::Deny, category: "unavailable".into(), reason: reason.into(), by: "unavailable" }
+    Verdict { decision: Decision::Deny, category: "unavailable".into(), reason: reason.into(), by: "unavailable", path: None }
 }
 
 fn ask(cfg: &Config, classifier: &Classifier, req: &Request) -> Result<Verdict> {
@@ -103,7 +103,7 @@ fn read(text: &str) -> Result<Verdict> {
     let field = |name: &str, fallback: &str| -> String {
         value[name].as_str().filter(|s| !s.is_empty()).unwrap_or(fallback).chars().take(300).collect()
     };
-    Ok(Verdict { decision, category: field("category", "unclassified"), reason: field("reason", "no reason given"), by: "model" })
+    Ok(Verdict { decision, category: field("category", "unclassified"), reason: field("reason", "no reason given"), by: "model", path: None })
 }
 
 #[cfg(test)]

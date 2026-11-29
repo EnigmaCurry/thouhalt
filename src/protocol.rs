@@ -46,11 +46,18 @@ pub struct Verdict {
     pub reason: String,
     /// "rule", "model", or "unavailable" (no model could be asked).
     pub by: &'static str,
+    /// The path the verdict turned on, when it turned on one.
+    pub path: Option<String>,
 }
 
 impl Verdict {
     pub fn rule(decision: Decision, category: &str, reason: impl Into<String>) -> Verdict {
-        Verdict { decision, category: category.into(), reason: reason.into(), by: "rule" }
+        Verdict { decision, category: category.into(), reason: reason.into(), by: "rule", path: None }
+    }
+
+    pub fn about(mut self, path: impl Into<String>) -> Verdict {
+        self.path = Some(path.into());
+        self
     }
 }
 

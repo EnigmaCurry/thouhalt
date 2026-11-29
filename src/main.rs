@@ -2,6 +2,7 @@ mod classifier;
 mod config;
 mod log;
 mod protocol;
+mod replay;
 mod rules;
 mod server;
 mod shell;
@@ -66,6 +67,30 @@ enum Command {
         #[arg(short, long)]
         follow: bool,
     },
+    /// Judge the tool calls in a harness's session files (pi's or Claude Code's)
+    Replay {
+        /// Session files, or folders of them
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Ask no model: show only what the rules settle
+        #[arg(long)]
+        rules_only: bool,
+        /// Judge with this model, not the policy's
+        #[arg(long)]
+        model: Option<String>,
+        /// The most calls to put to the model
+        #[arg(long)]
+        limit: Option<usize>,
+        /// How many calls to put to the model at once
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        /// How many rows of each list to show
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+        /// Write every verdict to this file, to read with `thouhalt log --log FILE`
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Put thouhalt's extension where a harness loads it: pi
     Install { harness: String },
 }
@@ -129,6 +154,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Log { decision, agent, by, since, json, follow } => {
             log::show(&log, &log::Filter { decision, agent, by, since, json, follow })?;
+        }
+        Command::Replay { paths, rules_only, model, limit, jobs, top, out } => {
+            let mut cfg = config::Config::load(&config)?;
+            if let Some(model) = model {
+                match cfg.classifier.as_mut() {
+                    Some(classifier) => classifier.model = model,
+                    None => bail!("--model needs a [classifier] in {} to say where the model is", config.display()),
+                }
+            }
+            replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
         }
         Command::Install { harness } => match harness.as_str() {
             "pi" => {

@@ -2,7 +2,7 @@
 //! verdict to the log.
 
 use crate::config::{Config, Mode};
-use crate::protocol::{Decision, Request, Response};
+use crate::protocol::{Decision, Request, Response, Verdict};
 use crate::{classifier, rules};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -53,6 +53,11 @@ fn modified(path: &Path) -> Option<SystemTime> {
 pub fn judge(cfg: &Config, req: &Request) -> Response {
     let started = Instant::now();
     let verdict = rules::judge(cfg, req).unwrap_or_else(|| classifier::judge(cfg, req));
+    respond(cfg, verdict, started)
+}
+
+/// A verdict as the harness is told it: with the mode applied.
+pub fn respond(cfg: &Config, verdict: Verdict, started: Instant) -> Response {
     let effect = match (cfg.mode, verdict.decision) {
         (Mode::Observe, _) => Decision::Allow,
         (Mode::Strict, Decision::Ask) => Decision::Deny,
@@ -84,7 +89,12 @@ impl Log {
     }
 
     pub fn write(&self, req: &Request, response: &Response) {
-        let line = json!({ "ts": chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false), "request": req, "response": response });
+        let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
+        self.write_at(&now, req, response);
+    }
+
+    pub fn write_at(&self, ts: &str, req: &Request, response: &Response) {
+        let line = json!({ "ts": ts, "request": req, "response": response });
         let mut file = self.file.lock().unwrap();
         let _ = writeln!(file, "{line}");
     }

@@ -11,11 +11,19 @@ pub struct Line {
     /// Every command found anywhere in the line, as its words.
     pub commands: Vec<Vec<String>>,
     /// The files the line redirects into or out of (`> out.txt`).
-    pub redirects: Vec<String>,
+    pub redirects: Vec<Redirect>,
     /// True when the line is only plain commands with literal words, joined
-    /// by `|`, `&&`, `||` or `;`. Anything else (a redirect, a substitution,
-    /// a variable, a loop, a subshell) makes it false.
+    /// by `|`, `&&`, `||` or `;`, with redirects to and from named files.
+    /// Anything else (a substitution, a variable, a here-document, a loop, a
+    /// subshell) makes it false.
     pub understood: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Redirect {
+    pub path: String,
+    /// False for `< file`.
+    pub write: bool,
 }
 
 pub fn parse(text: &str) -> Line {
@@ -40,22 +48,31 @@ fn walk(node: Node, src: &[u8], line: &mut Line) {
     }
     match node.kind() {
         "command" => command(node, src, line),
-        "program" | "pipeline" | "list" => each(node, src, line),
+        "program" | "pipeline" | "list" | "redirected_statement" => each(node, src, line),
         "comment" => {}
         kind if !node.is_named() => {
             if !matches!(kind, "|" | "&&" | "||" | ";" | "\n") {
                 line.understood = false;
             }
         }
-        "file_redirect" => {
-            line.understood = false;
-            let target = node.child_by_field_name("destination").and_then(|n| literal(n, src));
-            match target {
-                Some(path) => line.redirects.push(path),
-                None => each(node, src, line),
-            }
-        }
+        "file_redirect" => redirect(node, src, line),
         _ => {
+            line.understood = false;
+            each(node, src, line);
+        }
+    }
+}
+
+fn redirect(node: Node, src: &[u8], line: &mut Line) {
+    let mut cursor = node.walk();
+    let operator = node.children(&mut cursor).find(|c| !c.is_named()).map(|c| c.kind()).unwrap_or("");
+    // `2>&1` and `>&-` move a descriptor and name no file.
+    if matches!(operator, ">&" | "<&" | ">&-" | "<&-") {
+        return;
+    }
+    match node.child_by_field_name("destination").and_then(|n| literal(n, src)) {
+        Some(path) => line.redirects.push(Redirect { path, write: operator != "<" }),
+        None => {
             line.understood = false;
             each(node, src, line);
         }
@@ -74,13 +91,17 @@ fn command(node: Node, src: &[u8], line: &mut Line) {
     let mut inner = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
+        if child.kind() == "file_redirect" {
+            redirect(child, src, line);
+            continue;
+        }
         let part = if child.kind() == "command_name" { child.named_child(0).unwrap_or(child) } else { child };
         match literal(part, src) {
             Some(word) => words.push(word),
             None => {
                 line.understood = false;
                 // `FOO=1 cmd` and `cmd <<< x` are not words of the command.
-                if !matches!(child.kind(), "variable_assignment" | "herestring_redirect" | "file_redirect") {
+                if !matches!(child.kind(), "variable_assignment" | "herestring_redirect") {
                     words.push(UNKNOWN.to_string());
                 }
                 inner.push(child);
@@ -165,11 +186,22 @@ mod tests {
     }
 
     #[test]
-    fn a_redirect_is_not_understood() {
+    fn a_redirect_names_its_file() {
         let line = parse("echo hi > /etc/passwd");
-        assert!(!line.understood);
+        assert!(line.understood);
         assert_eq!(words(&line), ["echo hi"]);
-        assert_eq!(line.redirects, ["/etc/passwd"]);
+        assert_eq!(line.redirects, [Redirect { path: "/etc/passwd".into(), write: true }]);
+
+        let line = parse("sort < in.txt 2>&1 | head -3 2>/dev/null");
+        assert!(line.understood);
+        assert_eq!(words(&line), ["sort", "head -3"]);
+        assert_eq!(
+            line.redirects,
+            [Redirect { path: "in.txt".into(), write: false }, Redirect { path: "/dev/null".into(), write: true }]
+        );
+
+        assert!(!parse("echo hi > $OUT").understood);
+        assert!(!parse("cat <<EOF\nhi\nEOF").understood);
     }
 
     #[test]

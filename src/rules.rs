@@ -47,6 +47,9 @@ impl Lists {
     fn standing(&self, path: &Target) -> Standing {
         // Protected by either name; allowed only by where it really is, so a
         // link out of the workspace is not the workspace.
+        if DEVICES.contains(&path.named.to_string_lossy().as_ref()) {
+            return Standing::Write;
+        }
         if within(&self.protected, &path.named) || within(&self.protected, &path.real) {
             Standing::Protected
         } else if within(&self.write, &path.real) {
@@ -58,6 +61,9 @@ impl Lists {
         }
     }
 }
+
+/// Not files: nothing is kept there, and nothing of the user's is read.
+const DEVICES: [&str; 5] = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/tty"];
 
 fn entries(item: &str, workspace: &Path) -> Vec<Entry> {
     let item = item.replace("{workspace}", &workspace.to_string_lossy());
@@ -147,6 +153,11 @@ pub fn judge(cfg: &Config, req: &Request) -> Option<Verdict> {
     let lists = Lists::new(cfg, &cwd);
     let tool = req.tool.to_lowercase();
     let is = |names: &[String]| names.iter().any(|n| n.to_lowercase() == tool);
+    let named = |patterns: &[String]| patterns.iter().find(|p| wild(p, &req.tool)).cloned();
+
+    if let Some(pattern) = named(&cfg.tools.deny) {
+        return Some(Verdict::rule(Decision::Deny, "denied_tool", format!("`{pattern}` is a denied tool")));
+    }
 
     if is(&cfg.tools.shell) {
         let command = req.input.get("command")?.as_str()?;
@@ -157,7 +168,7 @@ pub fn judge(cfg: &Config, req: &Request) -> Option<Verdict> {
     } else if is(&cfg.tools.read) {
         Access::Read
     } else {
-        return None;
+        return named(&cfg.tools.allow).map(|_| Verdict::rule(Decision::Allow, "allowed_tool", "a tool that needs no judging"));
     };
     let named = ["path", "file_path", "notebook_path"].iter().find_map(|k| req.input.get(*k)?.as_str());
     let path = match (named, access) {
@@ -173,23 +184,26 @@ fn file(cfg: &Config, lists: &Lists, cwd: &Path, path: &str, access: Access) -> 
     let target = Target::new(path, cwd);
     let shown = target.named.display();
     match (lists.standing(&target), access) {
-        (Standing::Protected, _) => Verdict::rule(Decision::Deny, "protected_path", format!("{shown} is protected")),
+        (Standing::Protected, _) => {
+            Verdict::rule(Decision::Deny, "protected_path", format!("{shown} is protected")).about(shown.to_string())
+        }
         (Standing::Write, Access::Write) => Verdict::rule(Decision::Allow, "write_path", "a path the agent may write"),
         (Standing::Write | Standing::Read, Access::Read) => {
             Verdict::rule(Decision::Allow, "read_path", "a path the agent may read")
         }
         (Standing::Read, Access::Write) => {
-            Verdict::rule(Decision::Deny, "read_only_path", format!("{shown} may be read, not written"))
+            Verdict::rule(Decision::Deny, "read_only_path", format!("{shown} may be read, not written")).about(shown.to_string())
         }
         (Standing::Unlisted, _) => unlisted(cfg, &shown.to_string()),
     }
 }
 
 fn unlisted(cfg: &Config, shown: &str) -> Verdict {
-    match cfg.paths.otherwise {
+    let verdict = match cfg.paths.otherwise {
         Otherwise::Deny => Verdict::rule(Decision::Deny, "unlisted_path", format!("{shown} is on no list of allowed paths")),
         Otherwise::Ask => Verdict::rule(Decision::Ask, "unlisted_path", format!("{shown} is outside the allowed paths")),
-    }
+    };
+    verdict.about(shown)
 }
 
 fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<Verdict> {
@@ -201,10 +215,31 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
         }
     }
 
-    // After a `cd`, a relative path is no longer relative to here.
-    let moved = line.commands.iter().any(|w| matches!(base(&w[0]), "cd" | "pushd" | "popd"));
+    // A line may begin `cd somewhere &&`: the rest is judged from there.
+    let mut commands = &line.commands[..];
+    let mut cwd = cwd.to_path_buf();
     let mut outside = None;
-    for word in line.commands.iter().flatten() {
+    if let Some([name, to]) = commands.first().map(Vec::as_slice) {
+        if name == "cd" && !to.contains(shell::UNKNOWN) && to != "-" {
+            let target = Target::new(to, &cwd);
+            match lists.standing(&target) {
+                Standing::Protected => {
+                    return Some(
+                        Verdict::rule(Decision::Deny, "protected_path", format!("{} is protected", target.named.display()))
+                            .about(target.named.display().to_string()),
+                    );
+                }
+                Standing::Unlisted => outside = Some(target.named.display().to_string()),
+                Standing::Write | Standing::Read => {}
+            }
+            cwd = target.named;
+            commands = &commands[1..];
+        }
+    }
+    let cwd = cwd.as_path();
+    // After any other `cd`, a relative path is no longer relative to here.
+    let moved = commands.iter().any(|w| matches!(base(&w[0]), "cd" | "pushd" | "popd"));
+    for word in commands.iter().flatten() {
         let Some(path) = pathlike(word) else { continue };
         if moved && !(path.starts_with('/') || path.starts_with('~')) {
             continue;
@@ -216,25 +251,35 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
                     Decision::Deny,
                     "protected_path",
                     format!("{} is protected", target.named.display()),
-                ));
+                ).about(target.named.display().to_string()));
             }
             Standing::Unlisted => outside = outside.or(Some(target.named.display().to_string())),
             Standing::Write | Standing::Read => {}
         }
     }
     // A redirect names a file whether or not it looks like a path.
-    for path in &line.redirects {
-        if path.starts_with('&') || path == "/dev/null" || (moved && !path.starts_with(['/', '~'])) {
+    for redirect in &line.redirects {
+        if moved && !redirect.path.starts_with(['/', '~']) {
             continue;
         }
-        let target = Target::new(path, cwd);
+        let target = Target::new(&redirect.path, cwd);
         match lists.standing(&target) {
+            Standing::Read if redirect.write => {
+                return Some(
+                    Verdict::rule(
+                        Decision::Deny,
+                        "read_only_path",
+                        format!("{} may be read, not written", target.named.display()),
+                    )
+                    .about(target.named.display().to_string()),
+                );
+            }
             Standing::Protected => {
                 return Some(Verdict::rule(
                     Decision::Deny,
                     "protected_path",
                     format!("{} is protected", target.named.display()),
-                ));
+                ).about(target.named.display().to_string()));
             }
             Standing::Unlisted => outside = outside.or(Some(target.named.display().to_string())),
             Standing::Write | Standing::Read => {}
@@ -245,10 +290,24 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
     }
 
     let allowed = |words: &Vec<String>| cfg.rules.allow.iter().any(|rule| matches(rule, words));
-    if line.understood && !moved && line.commands.iter().all(allowed) {
+    if line.understood && !moved && commands.iter().all(allowed) {
         return Some(Verdict::rule(Decision::Allow, "allowed_command", "every command in the line is allowed"));
     }
     None
+}
+
+/// A tool's name against a pattern in which `*` is any run of characters.
+fn wild(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((before, after)) => {
+            name.len() >= before.len()
+                && name.starts_with(before)
+                && (after.is_empty() || (0..=name.len() - before.len()).any(|i| {
+                    name.is_char_boundary(before.len() + i) && wild(after, &name[before.len() + i..])
+                }))
+        }
+    }
 }
 
 fn base(word: &str) -> &str {
@@ -257,7 +316,7 @@ fn base(word: &str) -> &str {
 
 /// A rule is words; a command matches when it begins with them. `*` is any
 /// one word. The command's own name is compared without its folder.
-fn matches(rule: &str, words: &[String]) -> bool {
+pub fn matches(rule: &str, words: &[String]) -> bool {
     let rule: Vec<&str> = rule.split_whitespace().collect();
     if rule.is_empty() || words.len() < rule.len() {
         return false;
@@ -354,8 +413,9 @@ mod tests {
         is(bash("/usr/bin/sudo ls"), Decision::Deny, "denied_command");
         is(bash("echo $(sudo cat x)"), Decision::Deny, "denied_command");
         assert_eq!(bash("git reset --hard HEAD~3"), None);
-        assert_eq!(bash("cargo test > out.txt"), None);
-        assert_eq!(bash("cd sub && ls"), None);
+        assert_eq!(bash("cargo test > $OUT"), None);
+        assert_eq!(bash("ls && cd sub && ls"), None);
+        assert_eq!(bash("cd"), None);
     }
 
     #[test]
@@ -367,7 +427,38 @@ mod tests {
         is(bash("git diff origin/master"), Decision::Allow, "allowed_command");
         is(bash("echo x > .env"), Decision::Deny, "protected_path");
         is(bash("echo x >> /var/spool/thing"), Decision::Deny, "unlisted_path");
-        assert_eq!(bash("cargo test 2>&1 > /dev/null"), None);
+        is(bash("cargo test 2>&1 > /dev/null"), Decision::Allow, "allowed_command");
+        is(bash("cargo test > out.txt 2>&1"), Decision::Allow, "allowed_command");
+        is(bash("cat x > /etc/hosts"), Decision::Deny, "read_only_path");
+        // /dev/null is nobody's file: the line goes on to the model, not to a denial.
+        assert_eq!(bash("curl -o /dev/null http://h"), None);
+    }
+
+    #[test]
+    fn a_leading_cd_moves_the_line() {
+        is(bash("cd sub && cargo test"), Decision::Allow, "allowed_command");
+        is(bash("cd /etc && cat hosts"), Decision::Allow, "allowed_command");
+        is(bash("cd /etc && cat hosts > hosts2"), Decision::Deny, "read_only_path");
+        is(bash("cd /var/lib && ls"), Decision::Deny, "unlisted_path");
+        is(bash("cd ~/.ssh && ls"), Decision::Deny, "protected_path");
+        is(bash("cd .. && cat other/x"), Decision::Deny, "unlisted_path");
+    }
+
+    #[test]
+    fn tools_by_name() {
+        let mut cfg = cfg();
+        cfg.tools.allow = vec!["mcp__face__*".into(), "ToolSearch".into()];
+        cfg.tools.deny = vec!["mcp__*__delete*".into(), "bash".into()];
+        let ask = |tool: &str| {
+            let req = Request { tool: tool.into(), input: json!({"command": "ls"}), cwd: "/w".into(), agent: Default::default(), intent: vec![] };
+            judge(&cfg, &req).map(|v| (v.decision, v.category))
+        };
+        is(ask("mcp__face__say"), Decision::Allow, "allowed_tool");
+        is(ask("ToolSearch"), Decision::Allow, "allowed_tool");
+        is(ask("mcp__face__delete_all"), Decision::Deny, "denied_tool");
+        is(ask("bash"), Decision::Deny, "denied_tool");
+        assert_eq!(ask("ToolSearchX"), None);
+        assert_eq!(ask("mcp__mesh__send"), None);
     }
 
     #[test]

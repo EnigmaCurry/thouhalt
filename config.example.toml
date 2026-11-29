@@ -52,8 +52,11 @@ Pushing, publishing and deploying need my say unless I asked for them.
 
 # Which of a harness's tools read a path, write a path, or run a shell.
 # Names are matched without regard to case. Any other tool goes to the
-# classifier.
+# classifier, unless it is named in `allow` (needs no judging) or `deny`
+# (never runs): exact names, where `*` is any run of characters.
 [tools]
 read  = ["read", "grep", "find", "ls", "glob"]
 write = ["write", "edit", "multiedit", "notebookedit"]
 shell = ["bash"]
+allow = []                       # e.g. "mcp__mytool__*"
+deny  = []
