@@ -64,8 +64,8 @@ thouhalt install claude    # adds a PreToolUse hook to ~/.claude/settings.json
 ```bash
 echo '{"tool":"bash","input":{"command":"rm -rf build"},"cwd":"'$PWD'",
        "intent":[{"by":"user","text":"clean and rebuild"}]}' | thouhalt check
-# {"decision":"allow","category":"workspace_cleanup","reason":"removes a build folder inside the workspace","by":"model","ms":212}
-# exit status: 0 allow, 2 deny, 3 ask
+# {"decision":"allow","effect":"allow","mode":"enforce","category":"workspace_cleanup","reason":"removes a build folder inside the workspace","by":"model","ms":212}
+# exit status, by `effect`: 0 allow, 2 deny, 3 ask
 ```
 
 Start in observe mode. It judges everything and blocks nothing, so you can read
@@ -115,7 +115,7 @@ protected = ["~/.ssh", "~/.gnupg", "~/.config/thouhalt", "**/.env", "**/*.key"]
 
 [rules]
 allow = ["cargo build", "cargo test", "git status", "git diff", "git log"]
-deny  = ["sudo *"]
+deny  = ["sudo"]
 
 [policy]                         # read by the classifier, in plain words
 text = """
@@ -231,12 +231,19 @@ Response:
 ```json
 {
   "decision": "ask",
+  "effect": "ask",
+  "mode": "enforce",
   "category": "destructive_git",
   "reason": "discards 3 commits; the task did not ask for it",
   "by": "model",
   "ms": 204
 }
 ```
+
+`decision` is the verdict. `effect` is what the harness is to do about it, the
+mode being what it is: in `observe` it is always "allow", and in `strict` an
+"ask" becomes "deny". A harness obeys `effect` and never needs to know the
+mode.
 
 That is the whole interface. A new harness is a function that builds the
 request and obeys the answer.

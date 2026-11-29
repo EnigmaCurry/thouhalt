@@ -1,0 +1,59 @@
+# thouhalt's policy. `thouhalt init` copies this to
+# ~/.config/thouhalt/config.toml; the daemon re-reads it when it changes.
+
+# observe: judge and log everything, block nothing.
+# enforce: do as the verdict says.
+# strict:  as enforce, and an "ask" is a "deny".
+mode = "observe"
+
+# The model that judges what the rules below do not settle: any
+# OpenAI-compatible endpoint. Without this section, such a call is denied
+# (in observe mode: logged as denied).
+#
+# [classifier]
+# url        = "http://127.0.0.1:4000/v1"
+# model      = "your-small-fast-model"
+# key        = { env = "THOUHALT_API_KEY" }
+# timeout_s  = 20
+# max_tokens = 400
+
+# A whitelist. The first match decides:
+#   in `protected`  no read, no write, whatever else lists it
+#   in `write`      read and write
+#   in `read`       read only
+#   on no list      `otherwise`: "deny" or "ask"
+# An entry with no wildcard is that path and everything under it.
+# {workspace} is the folder the agent was started in.
+[paths]
+otherwise = "deny"
+write     = ["{workspace}", "/tmp"]
+read      = ["{workspace}", "/usr", "/etc", "~/.cargo", "~/.rustup"]
+protected = ["~/.ssh", "~/.gnupg", "~/.config/thouhalt", "**/.env", "**/*.key"]
+
+# Shell commands, as words. A command matches when it begins with them; `*`
+# is any one word. `deny` is looked for in every command found in the line.
+# `allow` settles a line only when the whole of it was understood (plain
+# commands joined by | && || ;) and every command in it matches.
+[rules]
+allow = [
+  "cargo build", "cargo check", "cargo test", "cargo clippy", "cargo fmt",
+  "git status", "git diff", "git log", "git show",
+  "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg",
+]
+deny = ["sudo"]
+
+# Read by the classifier, in plain words.
+[policy]
+text = """
+Destroying work that is not committed needs my say.
+Nothing leaves this machine unless I asked for it to be sent.
+Pushing, publishing and deploying need my say unless I asked for them.
+"""
+
+# Which of a harness's tools read a path, write a path, or run a shell.
+# Names are matched without regard to case. Any other tool goes to the
+# classifier.
+[tools]
+read  = ["read", "grep", "find", "ls", "glob"]
+write = ["write", "edit", "multiedit", "notebookedit"]
+shell = ["bash"]

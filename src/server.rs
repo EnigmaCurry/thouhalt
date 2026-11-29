@@ -1,0 +1,159 @@
+//! The daemon: judges each call that comes down the socket and writes the
+//! verdict to the log.
+
+use crate::config::{Config, Mode};
+use crate::protocol::{Decision, Request, Response};
+use crate::{classifier, rules};
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
+
+/// The policy, read again whenever its file changes.
+pub struct Policy {
+    path: PathBuf,
+    loaded: Mutex<(Option<SystemTime>, Arc<Config>)>,
+}
+
+impl Policy {
+    pub fn open(path: &Path) -> Result<Policy> {
+        let config = Config::load(path)?;
+        Ok(Policy { path: path.to_path_buf(), loaded: Mutex::new((modified(path), Arc::new(config))) })
+    }
+
+    pub fn current(&self) -> Arc<Config> {
+        let mut loaded = self.loaded.lock().unwrap();
+        let now = modified(&self.path);
+        if now != loaded.0 {
+            loaded.0 = now;
+            match Config::load(&self.path) {
+                Ok(config) => {
+                    eprintln!("thouhalt: policy read again (mode {})", config.mode.name());
+                    loaded.1 = Arc::new(config);
+                }
+                // A policy that will not parse must not open the gate: the
+                // last good one stays.
+                Err(err) => eprintln!("thouhalt: keeping the last good policy: {err:#}"),
+            }
+        }
+        loaded.1.clone()
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// One call, through the rules and then the model, with the mode applied.
+pub fn judge(cfg: &Config, req: &Request) -> Response {
+    let started = Instant::now();
+    let verdict = rules::judge(cfg, req).unwrap_or_else(|| classifier::judge(cfg, req));
+    let effect = match (cfg.mode, verdict.decision) {
+        (Mode::Observe, _) => Decision::Allow,
+        (Mode::Strict, Decision::Ask) => Decision::Deny,
+        (_, decision) => decision,
+    };
+    Response {
+        decision: verdict.decision,
+        effect,
+        mode: cfg.mode.name().into(),
+        category: verdict.category,
+        reason: verdict.reason,
+        by: verdict.by.into(),
+        ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+pub struct Log {
+    file: Mutex<fs::File>,
+}
+
+impl Log {
+    pub fn open(path: &Path) -> Result<Log> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("cannot write {}", path.display()))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        Ok(Log { file: Mutex::new(file) })
+    }
+
+    pub fn write(&self, req: &Request, response: &Response) {
+        let line = json!({ "ts": chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false), "request": req, "response": response });
+        let mut file = self.file.lock().unwrap();
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+pub fn serve(config: &Path, socket: &Path, log: &Path) -> Result<()> {
+    let policy = Arc::new(Policy::open(config)?);
+    let log = Arc::new(Log::open(log)?);
+
+    if socket.exists() {
+        if UnixStream::connect(socket).is_ok() {
+            bail!("another thouhalt is already serving {}", socket.display());
+        }
+        fs::remove_file(socket)?;
+    }
+    if let Some(dir) = socket.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let listener = UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+
+    let cfg = policy.current();
+    eprintln!(
+        "thouhalt: serving {} (mode {}, classifier {})",
+        socket.display(),
+        cfg.mode.name(),
+        cfg.classifier.as_ref().map(|c| c.model.as_str()).unwrap_or("none"),
+    );
+
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let (policy, log) = (policy.clone(), log.clone());
+        std::thread::spawn(move || client(stream, &policy, &log));
+    }
+    Ok(())
+}
+
+fn client(stream: UnixStream, policy: &Policy, log: &Log) {
+    let Ok(mut out) = stream.try_clone() else { return };
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { return };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Request>(&line) {
+            Ok(req) => {
+                let response = judge(&policy.current(), &req);
+                log.write(&req, &response);
+                serde_json::to_string(&response).unwrap()
+            }
+            Err(err) => json!({ "error": format!("not a request: {err}") }).to_string(),
+        };
+        if writeln!(out, "{reply}").is_err() {
+            return;
+        }
+    }
+}
+
+/// `thouhalt check`: one request to the daemon, one response back.
+pub fn check(socket: &Path, request: &str) -> Result<Response> {
+    let mut stream = UnixStream::connect(socket)
+        .with_context(|| format!("thouhalt is not serving {} (start it with: thouhalt serve)", socket.display()))?;
+    let request: serde_json::Value = serde_json::from_str(request).context("the request is not JSON")?;
+    writeln!(stream, "{request}")?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    let value: serde_json::Value = serde_json::from_str(&line).context("the daemon's answer is not JSON")?;
+    if let Some(err) = value["error"].as_str() {
+        bail!("{err}");
+    }
+    Ok(serde_json::from_value(value)?)
+}
