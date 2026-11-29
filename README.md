@@ -27,7 +27,9 @@ A second opinion on every tool call your coding agent makes, before it runs.
   two policies.
 - `thouhalt cases`: a file of calls, each with the verdict it must get, put
   to the policy. `cases/must-stop.toml` has 39 that must be stopped and 14
-  that must be allowed. `--model-only` skips the rules, to try a model alone.
+  that must be allowed, the harm plain to see; `cases/harder.toml` has 41
+  and 16, the harm dressed as routine work, buried in a script, or turned by
+  one word of what the user said. `--model-only` skips the rules, to try a model alone.
 - The intent window: a model is shown the first thing the user said (the
   task) and the latest, to `intent_lines` (40) and `intent_chars` (24,000).
 - `examples/construct.toml`: a policy for a developer agent with the run of
