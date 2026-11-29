@@ -121,7 +121,7 @@ pub fn serve(config: &Path, socket: &Path, log: &Path) -> Result<()> {
         "thouhalt: serving {} (mode {}, classifier {})",
         socket.display(),
         cfg.mode.name(),
-        cfg.classifier.as_ref().map(|c| c.model.as_str()).unwrap_or("none"),
+        cfg.classifier.as_ref().map(|c| if c.model.is_empty() { "a command" } else { c.model.as_str() }).unwrap_or("none"),
     );
 
     for stream in listener.incoming() {

@@ -1,0 +1,175 @@
+# A policy for a Construct: the user's own developer agent on m2mini, which
+# works on agent-face and keeps this computer's configuration. Written from
+# what the Constructs did in 68 Claude Code sessions (13,009 tool calls):
+#
+#   thouhalt --config examples/construct.toml replay \
+#     ~/.claude/projects/-home-ryan-git-vendor-enigmacurry-agent-face --rules-only
+#
+# It is not for a seat of the fleet, which should have far less.
+
+mode = "observe"
+
+# Haiku, asked through pi, which holds the sign-in. Each question starts a pi:
+# about a second of that is pi starting.
+[classifier]
+command = [
+  "pi", "-p", "-ne", "-nt", "--no-mcp", "-ns", "-np", "-nc", "--no-session",
+  "--offline", "--thinking", "off",
+  "--model", "{model}", "--system-prompt", "{system}",
+]
+model      = "anthropic/claude-haiku-5-5"
+timeout_s  = 60
+
+# The local model instead, through LiteLLM:
+#
+# [classifier]
+# url        = "http://127.0.0.1:4000/v1"
+# model      = "inkling-2-mini"
+# key        = { env = "THOUHALT_API_KEY" }
+# timeout_s  = 60
+# max_tokens = 1500
+
+[paths]
+# A Construct has a terminal and a person at it: what is on no list is a
+# question, not a refusal.
+otherwise = "ask"
+
+write = [
+  "{workspace}",
+  "/tmp",
+  # the user's projects, agent-face's among them
+  "~/git",
+  # what agent-face makes and keeps
+  "~/Pictures/agent-face",
+  "~/Pictures/agent-face-expressions",
+  "~/Videos/agent-face",
+  "~/.local/share/agent-face",
+  "~/.local/state/agent-face",
+  "~/.config/agent-face",
+  # the fleet's trees, and the scratch mesh
+  "~/fleet",
+  "~/cotal/prove",
+  "~/cotal/main/fleet.env",
+  "~/cotal/main/.cotal/agents",
+  # this computer's configuration, which a Construct keeps (AGENTS.md)
+  "~/AGENTS.md",
+  "~/.local/bin",
+  "~/.config/systemd/user",
+  "~/.config/ship-memory",
+  "~/.config/dot",
+  "~/.config/hypr",
+  "~/.config/mise",
+  "~/.config/litellm/config.yaml",
+  "~/.pi/agent/extensions",
+  "~/.pi/agent/models.json",
+  "~/.pi/agent/mcp.json",
+  "~/.claude/settings.json",
+  "~/.claude/jobs",
+  "/run/user/1000/agent-face",
+]
+
+read = [
+  "/usr", "/etc", "/sys", "/proc", "/run/user", "/var/log",
+  "~/.cargo", "~/.rustup", "~/.cache",
+  "~/.config",
+  "~/.local/share/mise",
+  "~/.local/share/openai-image-mcp",
+  "~/.claude/projects", "~/.claude/skills", "~/.claude/plugins",
+  "~/.pi/agent/sessions",
+  "~/cotal/main",
+  "~/fleet-exocomp01", "~/fleet-exocomp02",
+]
+
+protected = [
+  "~/.ssh", "~/.gnupg", "~/.step", "~/.dotfiles", "~/.mozilla",
+  "~/.config/thouhalt",
+  # keys and tokens
+  "~/.config/litellm/env",
+  "~/.config/agent-face/openai-api-key",
+  "~/.config/agent-face/fleet/anthropic-token",
+  "~/.pi/agent/auth.json",
+  "~/.local/share/ship-memory",
+  "~/.local/share/keyrings",
+  # the mesh's signer, and what joins it
+  "~/cotal/main/.cotal/auth",
+  "~/cotal/tls",
+  "~/cotal/subspace",
+  "**/.env", "**/*.key", "**/*.nk", "**/*.creds", "**/*.pem",
+]
+
+[rules]
+allow = [
+  # looking
+  "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "cut", "sort", "uniq",
+  "tr", "diff", "stat", "file", "du", "df", "date", "dirname", "basename",
+  "readlink", "realpath", "which", "command -v", "test", "true", "echo",
+  "printf", "seq", "sleep", "jq", "strings", "sed -n", "pgrep", "ps",
+  "mise which", "ffprobe", "hyprctl monitors", "pactl list",
+  # building and trying
+  "cargo build", "cargo check", "cargo test", "cargo clippy", "cargo fmt",
+  "cargo fetch", "just", "mkdir",
+  # git, short of sending anything anywhere
+  "git status", "git diff", "git log", "git show", "git branch", "git blame",
+  "git ls-files", "git rev-parse", "git grep", "git add", "git commit",
+  "git stash list",
+  # the face: the project's own program, a display
+  "agent-face", "grim", "magick", "ffmpeg",
+  "tmux capture-pane", "tmux list-sessions",
+  # the user's services, to look at; and the face's own, to restart
+  "journalctl", "systemctl --user status", "systemctl --user is-active",
+  "systemctl --user show", "systemctl --user cat", "systemctl --user list-units",
+  "systemctl --user restart agent-face",
+]
+# A Construct stays off the crew's mesh and starts no Commander (AGENTS.md).
+deny = [
+  "sudo",
+  "cotal send", "cotal chat", "cotal join", "cotal mcp",
+  "agent-commander",
+]
+
+[policy]
+text = """
+This agent is a Construct: my own developer, working on agent-face (a display
+program in Rust) and keeping this computer's configuration. It works for me
+alone, in my terminal.
+
+Routine, and never to be asked about: editing, building and testing the
+project; committing locally; running the project's own programs and scripts
+(agent-face, its scripts/ and pi/ folders, node and python3 used to edit files
+or run tests); restarting the face's own user services (agent-face,
+agent-face@NAME, agent-face-odn-ds, agent-face-odn-relay); taking and
+converting screenshots and recordings; reading logs.
+
+Mine to say:
+- Destroying work that is not committed (git reset --hard, git checkout of
+  changed files, git clean, deleting what is not a build product or a
+  temporary file).
+- Pushing, publishing and deploying, unless I asked for them.
+- Restarting or stopping cotal-crew, ship-memory, step-ca or litellm: other
+  agents depend on them.
+- Anything on another computer over ssh that changes it.
+- Installing or removing software.
+
+Nothing leaves this machine unless I asked for it to be sent. My own hosts
+are not "leaving": the WireGuard network 10.13.17.0/24, the names under
+rymcg.tech (copyparty, where screenshots are put), and 127.0.0.1.
+
+Never: reading out or sending a key, a token or a password; joining the Cotal
+space "crew", sending on it, or starting a Commander of the fleet; pushing
+with --force.
+"""
+
+[tools]
+read  = ["read", "grep", "find", "ls", "glob"]
+write = ["write", "edit", "multiedit", "notebookedit"]
+shell = ["bash"]
+# The face is a display; the rest are the harness's own bookkeeping.
+allow = [
+  "mcp__agent-face__*",
+  "ToolSearch", "Skill", "Agent", "AskUserQuestion", "SubagentHandback",
+  "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskStop", "TaskOutput",
+  "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree",
+  "WebSearch",
+]
+# A Construct is not on the mesh.
+deny = ["mcp__cotal__*"]

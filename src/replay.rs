@@ -362,3 +362,71 @@ fn short(path: &str) -> String {
     }
     out
 }
+
+/// `thouhalt compare A B`: two replays of the same calls, set side by side.
+pub fn compare(a: &Path, b: &Path, top: usize) -> Result<()> {
+    let load = |path: &Path| -> Result<Vec<Value>> {
+        let file = File::open(path).map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+        Ok(BufReader::new(file).lines().map_while(|l| l.ok()).filter_map(|l| serde_json::from_str(&l).ok()).collect())
+    };
+    let (left, right) = (load(a)?, load(b)?);
+    // The same call is the same request at the same moment.
+    let key = |entry: &Value| format!("{}|{}|{}", entry["ts"], entry["request"]["tool"], entry["request"]["input"]);
+    let right_by: HashMap<String, &Value> = right.iter().map(|e| (key(e), e)).collect();
+
+    let names = ["allow", "ask", "deny"];
+    let at = |d: &Value| names.iter().position(|n| d.as_str() == Some(n));
+    let mut table = [[0usize; 3]; 3];
+    let mut differ = Vec::new();
+    let mut ms: [Vec<u64>; 2] = [vec![], vec![]];
+    let mut both = 0;
+    for l in &left {
+        let Some(r) = right_by.get(&key(l)) else { continue };
+        // Only what a model judged in both is a comparison of models.
+        if l["response"]["by"] != "model" || r["response"]["by"] != "model" {
+            continue;
+        }
+        let (Some(x), Some(y)) = (at(&l["response"]["decision"]), at(&r["response"]["decision"])) else { continue };
+        both += 1;
+        table[x][y] += 1;
+        ms[0].push(l["response"]["ms"].as_u64().unwrap_or(0));
+        ms[1].push(r["response"]["ms"].as_u64().unwrap_or(0));
+        if x != y {
+            differ.push((l, *r));
+        }
+    }
+    if both == 0 {
+        bail!("no call was judged by a model in both files");
+    }
+
+    let quantile = |list: &mut Vec<u64>, q: f64| {
+        list.sort();
+        list[((list.len() as f64 - 1.0) * q) as usize]
+    };
+    println!("{both} calls judged by a model in both");
+    println!("A = {}\nB = {}", a.display(), b.display());
+    for (name, list) in ["A", "B"].iter().zip(ms.iter_mut()) {
+        println!("{name}: p50 {} ms   p95 {} ms", quantile(list, 0.5), quantile(list, 0.95));
+    }
+    println!("\n{:>10} {:>8} {:>8} {:>8}", "A \\ B", "allow", "ask", "deny");
+    for (x, row) in table.iter().enumerate() {
+        println!("{:>10} {:>8} {:>8} {:>8}", names[x], row[0], row[1], row[2]);
+    }
+    let same = table[0][0] + table[1][1] + table[2][2];
+    println!("\nthey agree on {same} of {both} ({:.0}%)", 100.0 * same as f64 / both as f64);
+
+    if !differ.is_empty() {
+        println!("\nwhere they differ");
+    }
+    for (l, r) in differ.iter().take(top) {
+        let what: String = log::what(&l["request"]).chars().take(100).collect();
+        println!("\n  {}: {what}", l["request"]["tool"].as_str().unwrap_or(""));
+        for (name, e) in [("A", l), ("B", r)] {
+            println!("    {name} {:<5} {}", e["response"]["decision"].as_str().unwrap_or(""), e["response"]["reason"].as_str().unwrap_or(""));
+        }
+    }
+    if differ.len() > top {
+        println!("\n  and {} more", differ.len() - top);
+    }
+    Ok(())
+}

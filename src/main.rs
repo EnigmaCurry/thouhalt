@@ -91,6 +91,14 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Set two replays of the same calls side by side (files from `replay --out`)
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        /// How many differences to show
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
     /// Put thouhalt's extension where a harness loads it: pi
     Install { harness: String },
 }
@@ -165,6 +173,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
         }
+        Command::Compare { a, b, top } => replay::compare(&a, &b, top)?,
         Command::Install { harness } => match harness.as_str() {
             "pi" => {
                 let dir = config::home().join(".pi/agent/extensions");

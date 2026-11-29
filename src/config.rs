@@ -51,9 +51,14 @@ impl Key {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Classifier {
-    pub url: String,
+    /// An OpenAI-compatible endpoint, with `model` and perhaps `key`.
+    pub url: Option<String>,
+    #[serde(default)]
     pub model: String,
     pub key: Option<Key>,
+    /// Or a program to ask: the question on its stdin, the answer on its
+    /// stdout. `{system}` and `{model}` in its words are filled in.
+    pub command: Option<Vec<String>>,
     #[serde(default = "default_timeout")]
     pub timeout_s: u64,
     #[serde(default = "default_max_tokens")]
@@ -160,7 +165,13 @@ impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {} (make one with: thouhalt init)", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("{} is not a valid policy", path.display()))
+        let config: Config = toml::from_str(&text).with_context(|| format!("{} is not a valid policy", path.display()))?;
+        if let Some(c) = &config.classifier {
+            if c.url.is_some() == c.command.is_some() {
+                anyhow::bail!("{}: [classifier] needs a url or a command, and not both", path.display());
+            }
+        }
+        Ok(config)
     }
 }
 

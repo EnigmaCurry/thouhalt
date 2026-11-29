@@ -13,8 +13,9 @@ A second opinion on every tool call your coding agent makes, before it runs.
   `otherwise`) for file tools, and for shell lines a tree-sitter parse, the
   `allow` and `deny` command rules, and the same whitelist for every path and
   redirect the parse can see.
-- Step 2, the model: any OpenAI-compatible endpoint. It is shown the user's
-  messages, the call and the policy.
+- Step 2, the model: any OpenAI-compatible endpoint, or a program that is
+  handed the question (`command`, which is how Haiku is asked through pi's
+  sign-in). It is shown the user's messages, the call and the policy.
 - The modes `observe`, `enforce` and `strict`; the policy is read again when
   its file changes.
 - Tools by name: `[tools] allow` and `deny`, for the tools (MCP's, say) that
@@ -22,14 +23,19 @@ A second opinion on every tool call your coding agent makes, before it runs.
 - `thouhalt init`, `check`, `mode`, `log`, `install pi`.
 - `thouhalt replay`: judges the tool calls in pi's or Claude Code's session
   files and says what the policy would have done, and what it leaves to the
-  model.
+  model. `thouhalt compare A B` sets two replays side by side: two models, or
+  two policies.
+- `examples/construct.toml`: a policy for a developer agent with the run of
+  one machine, written from its own session logs.
 - The pi extension (`integrations/pi/thouhalt.ts`): asks before every tool
   call and obeys. An "ask" is a confirm dialog, or a block where there is no
   terminal. Three denials in a row end the turn.
 
 ## Not built yet
 
-- The Claude Code hook, and `replay --compare`.
+- The Claude Code hook.
+- A set of calls that must be stopped, to measure what a model misses: so far
+  only what it stops needlessly has been measured.
 - A project's own `.thouhalt.toml`.
 - The verdict cache.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
@@ -61,6 +67,12 @@ thouhalt log --log /tmp/replay.jsonl --decision deny
 
 `--rules-only` asks no model and takes seconds. Without it, what the rules
 leave over is put to the classifier (`--limit` says how many at most).
+
+```bash
+thouhalt replay SESSION.jsonl --model model-a --out a.jsonl
+thouhalt replay SESSION.jsonl --model model-b --out b.jsonl
+thouhalt compare a.jsonl b.jsonl
+```
 
 ```bash
 cargo test

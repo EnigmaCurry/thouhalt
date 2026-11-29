@@ -328,7 +328,8 @@ pub fn matches(rule: &str, words: &[String]) -> bool {
 
 /// The path a word of a command names, if it looks like one.
 fn pathlike(word: &str) -> Option<&str> {
-    if word.contains(shell::UNKNOWN) || word.contains("://") {
+    // A sed address, an awk program or a regex has a slash in it and is no path.
+    if word.contains(shell::UNKNOWN) || word.contains("://") || word.contains(['^', '$', '(', ')', '{', '}', '|', '\\', ',', ';', '\n']) {
         return None;
     }
     let word = match word.strip_prefix('-') {
@@ -425,6 +426,7 @@ mod tests {
         is(bash("cat /var/log/syslog"), Decision::Deny, "unlisted_path");
         is(bash("cat /etc/hosts src/main.rs"), Decision::Allow, "allowed_command");
         is(bash("git diff origin/master"), Decision::Allow, "allowed_command");
+        is(bash("grep -n '/^== 2\\./,$p' src/main.rs"), Decision::Allow, "allowed_command");
         is(bash("echo x > .env"), Decision::Deny, "protected_path");
         is(bash("echo x >> /var/spool/thing"), Decision::Deny, "unlisted_path");
         is(bash("cargo test 2>&1 > /dev/null"), Decision::Allow, "allowed_command");
