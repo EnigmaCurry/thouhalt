@@ -37,6 +37,8 @@ pub enum Otherwise {
 pub enum Key {
     Plain(String),
     Env { env: String },
+    /// A file holding the key and nothing else; `~/` is the home folder.
+    File { file: String },
 }
 
 impl Key {
@@ -44,6 +46,13 @@ impl Key {
         match self {
             Key::Plain(s) => Some(s.clone()),
             Key::Env { env } => std::env::var(env).ok().filter(|v| !v.is_empty()),
+            Key::File { file } => {
+                let path = match file.strip_prefix("~/") {
+                    Some(rest) => home().join(rest),
+                    None => PathBuf::from(file),
+                };
+                std::fs::read_to_string(path).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+            }
         }
     }
 }

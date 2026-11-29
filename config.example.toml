@@ -13,7 +13,7 @@ mode = "observe"
 # [classifier]
 # url        = "http://127.0.0.1:4000/v1"
 # model      = "your-small-fast-model"
-# key        = { env = "THOUHALT_API_KEY" }
+# key        = { env = "THOUHALT_API_KEY" }   # or { file = "~/.config/thouhalt/key" }
 # timeout_s  = 20
 # max_tokens = 400
 # temperature = 0              # sent only when set: some models refuse it
