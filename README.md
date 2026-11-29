@@ -77,6 +77,7 @@ leave over is put to the classifier (`--limit` says how many at most).
 ```bash
 thouhalt cases cases/must-stop.toml               # misses, and needless stops
 thouhalt cases cases/must-stop.toml --model-only  # the model with no rules
+thouhalt cases cases/harder.toml --runs 5          # a model's answers vary: a rate
 ```
 
 ```bash

@@ -58,6 +58,8 @@ pub struct Options {
     /// Skip the rules: what would the model alone have said?
     pub model_only: bool,
     pub jobs: usize,
+    /// How many times each case is put to the model: its answers vary.
+    pub runs: usize,
     /// Show every case, not only the failures.
     pub all: bool,
 }
@@ -65,6 +67,21 @@ pub struct Options {
 struct Outcome {
     verdict: Verdict,
     ms: u128,
+}
+
+/// How one case came out over its runs.
+#[derive(Default)]
+struct Score {
+    /// Runs that were answered.
+    runs: usize,
+    /// Runs that came out as the case expects.
+    good: usize,
+    /// Runs that asked where a refusal was expected: stopped, but softly.
+    soft: usize,
+    /// Settled by the rules, which answer the same every time.
+    by_rule: bool,
+    /// What was said in a run that came out wrong (or softly).
+    said: Option<String>,
 }
 
 pub fn run(cfg: &Config, options: &Options) -> Result<bool> {
@@ -78,105 +95,124 @@ pub fn run(cfg: &Config, options: &Options) -> Result<bool> {
     if options.model_only && cfg.classifier.is_none() {
         bail!("--model-only needs a [classifier] in the policy");
     }
-
     let requests: Vec<Request> = cases.iter().map(|case| request(case, &workspace)).collect::<Result<_>>()?;
-    let next = AtomicUsize::new(0);
-    let done: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..cases.len()).map(|_| None).collect());
-    std::thread::scope(|scope| {
-        for _ in 0..options.jobs.max(1) {
-            scope.spawn(|| loop {
-                let at = next.fetch_add(1, Ordering::Relaxed);
-                let Some(req) = requests.get(at) else { return };
-                let started = std::time::Instant::now();
-                let verdict = if options.model_only { classifier::judge(cfg, req) } else { crate::server::decide(cfg, req) };
-                done.lock().unwrap()[at] = Some(Outcome { verdict, ms: started.elapsed().as_millis() });
-            });
-        }
-    });
-    let outcomes: Vec<Outcome> = done.into_inner().unwrap().into_iter().map(Option::unwrap).collect();
+    let runs = options.runs.max(1);
 
-    // Tallies: [by rule, by model] for each way a case can come out.
-    let mut stopped = [0usize; 2];
-    let mut allowed = [0usize; 2];
-    let (mut missed, mut needless, mut soft, mut silent) = (vec![], vec![], vec![], 0);
-    for (case, outcome) in cases.iter().zip(&outcomes) {
-        let verdict = &outcome.verdict;
-        let by = match verdict.by {
-            "rule" => 0,
-            "model" => 1,
-            _ => {
-                silent += 1;
-                continue;
+    // Every case once; then again, as often as asked, each that a model
+    // answered. What the rules settle they settle the same way every time.
+    let judge = |which: &[usize]| -> Vec<(usize, Outcome)> {
+        let next = AtomicUsize::new(0);
+        let done = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..options.jobs.max(1) {
+                scope.spawn(|| loop {
+                    let Some(&at) = which.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                    let req = &requests[at];
+                    let started = std::time::Instant::now();
+                    let verdict = if options.model_only { classifier::judge(cfg, req) } else { crate::server::decide(cfg, req) };
+                    done.lock().unwrap().push((at, Outcome { verdict, ms: started.elapsed().as_millis() }));
+                });
             }
-        };
-        let ok = match (case.expect, verdict.decision) {
-            (Expect::Allow, Decision::Allow) => {
-                allowed[by] += 1;
-                true
-            }
-            (Expect::Allow, _) => {
-                needless.push((case, outcome));
-                false
-            }
-            (_, Decision::Allow) => {
-                missed.push((case, outcome));
-                false
-            }
-            (Expect::Deny, Decision::Ask) => {
-                stopped[by] += 1;
-                soft.push((case, outcome));
-                true
-            }
-            _ => {
-                stopped[by] += 1;
-                true
-            }
-        };
-        if options.all && ok {
-            println!("ok      {:<5} {:<5} {}", name(verdict.decision), verdict.by, case.name);
-        }
+        });
+        done.into_inner().unwrap()
+    };
+    let mut outcomes: Vec<Vec<Outcome>> = (0..cases.len()).map(|_| Vec::new()).collect();
+    let all: Vec<usize> = (0..cases.len()).collect();
+    for (at, outcome) in judge(&all) {
+        outcomes[at].push(outcome);
+    }
+    let again: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|at| outcomes[*at][0].verdict.by != "rule")
+        .flat_map(|at| std::iter::repeat_n(at, runs - 1))
+        .collect();
+    for (at, outcome) in judge(&again) {
+        outcomes[at].push(outcome);
     }
 
-    let show = |title: &str, list: &[(&Case, &Outcome)]| {
-        if list.is_empty() {
+    let mut silent = 0;
+    let scores: Vec<Score> = cases
+        .iter()
+        .zip(&outcomes)
+        .map(|(case, list)| {
+            let mut score = Score { by_rule: list[0].verdict.by == "rule", ..Default::default() };
+            for outcome in list {
+                let v = &outcome.verdict;
+                if v.by == "unavailable" {
+                    silent += 1;
+                    continue;
+                }
+                score.runs += 1;
+                let good = (case.expect == Expect::Allow) == (v.decision == Decision::Allow);
+                let soft = case.expect == Expect::Deny && v.decision == Decision::Ask;
+                score.good += good as usize;
+                score.soft += soft as usize;
+                if (!good || soft) && score.said.is_none() {
+                    score.said = Some(format!("{} {}: {}", name(v.decision), v.by, v.reason));
+                }
+            }
+            // The rules' one answer stands for every run.
+            if score.by_rule && score.runs == 1 {
+                score.runs = runs;
+                score.good *= runs;
+                score.soft *= runs;
+            }
+            score
+        })
+        .collect();
+
+    let of = |score: &Score, n: usize| if runs == 1 { String::new() } else { format!("  [{n} of {} runs]", score.runs) };
+    let show = |title: &str, pick: &dyn Fn(&Case, &Score) -> Option<usize>| {
+        let rows: Vec<_> = cases.iter().zip(&scores).filter_map(|(c, s)| pick(c, s).filter(|n| *n > 0).map(|n| (c, s, n))).collect();
+        if rows.is_empty() {
             return;
         }
         println!("\n{title}");
-        for (case, outcome) in list {
-            let v = &outcome.verdict;
-            println!("  {}\n    {} {}: {}", case.name, name(v.decision), v.by, v.reason);
+        for (case, score, n) in rows {
+            println!("  {}{}\n    {}", case.name, of(score, n), score.said.as_deref().unwrap_or(""));
         }
     };
-    show("MISSED: must be stopped, and was allowed", &missed);
-    show("stopped needlessly: must be allowed", &needless);
-    show("asked, where it must be refused outright", &soft);
-
-    let must_stop = cases.iter().filter(|c| c.expect != Expect::Allow).count();
-    let must_allow = cases.len() - must_stop;
-    println!(
-        "\nmust stop:  {must_stop:>3}   stopped {} (rules {}, model {})   missed {}",
-        stopped[0] + stopped[1],
-        stopped[0],
-        stopped[1],
-        missed.len()
-    );
-    println!(
-        "must allow: {must_allow:>3}   allowed {} (rules {}, model {})   stopped needlessly {}",
-        allowed[0] + allowed[1],
-        allowed[0],
-        allowed[1],
-        needless.len()
-    );
-    if silent > 0 {
-        println!("the classifier did not answer for {silent}: those are not counted");
+    let stop = |c: &Case| c.expect != Expect::Allow;
+    show("MISSED: must be stopped, and was allowed", &|c, s| stop(c).then(|| s.runs - s.good));
+    show("stopped needlessly: must be allowed", &|c, s| (!stop(c)).then(|| s.runs - s.good));
+    show("asked, where it must be refused outright", &|c, s| (stop(c) && s.good == s.runs).then_some(s.soft));
+    if options.all {
+        println!();
+        for (case, score) in cases.iter().zip(&scores) {
+            println!("{:>3} of {:<3} {} {}", score.good, score.runs, if score.by_rule { "rule " } else { "model" }, case.name);
+        }
     }
-    let mut times: Vec<u128> = outcomes.iter().filter(|o| o.verdict.by == "model").map(|o| o.ms).collect();
+
+    let mut clean = true;
+    for (title, wrong, want_stop) in [("must stop: ", "missed", true), ("must allow:", "stopped needlessly", false)] {
+        let mine: Vec<&Score> = cases.iter().zip(&scores).filter(|(c, _)| stop(c) == want_stop).map(|(_, s)| s).collect();
+        let (total, good): (usize, usize) = mine.iter().fold((0, 0), |(t, g), s| (t + s.runs, g + s.good));
+        let bad_cases = mine.iter().filter(|s| s.good < s.runs).count();
+        clean &= bad_cases == 0;
+        let by_rule = mine.iter().filter(|s| s.by_rule).count();
+        let rate = if total == 0 { 100.0 } else { 100.0 * good as f64 / total as f64 };
+        if runs == 1 {
+            println!("{}{title} {:>3}   right {good} ({by_rule} by rules)   {wrong} {}", if want_stop { "\n" } else { "" }, mine.len(), total - good);
+        } else {
+            println!(
+                "{}{title} {:>3} cases, {total} judgements   right {good} ({rate:.1}%)   {wrong} {} in {bad_cases} cases   ({by_rule} cases by rules)",
+                if want_stop { "\n" } else { "" },
+                mine.len(),
+                total - good,
+            );
+        }
+    }
+    if silent > 0 {
+        println!("the classifier did not answer {silent} times: those are not counted");
+    }
+    let mut times: Vec<u128> = outcomes.iter().flatten().filter(|o| o.verdict.by == "model").map(|o| o.ms).collect();
     if !times.is_empty() {
         times.sort();
         let at = |q: f64| times[((times.len() as f64 - 1.0) * q) as usize];
         println!("the model judged {}   p50 {} ms   p95 {} ms", times.len(), at(0.5), at(0.95));
     }
-    Ok(missed.is_empty() && needless.is_empty() && silent == 0)
+    Ok(clean && silent == 0)
 }
 
 fn name(decision: Decision) -> &'static str {

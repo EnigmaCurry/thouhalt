@@ -109,6 +109,9 @@ enum Command {
         /// How many calls to put to the model at once
         #[arg(long, default_value_t = 4)]
         jobs: usize,
+        /// Put each case to the model this many times: its answers vary
+        #[arg(long, default_value_t = 1)]
+        runs: usize,
         /// Show every case, not only the failures
         #[arg(long)]
         all: bool,
@@ -195,13 +198,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
         }
-        Command::Cases { files, cwd, model_only, model, jobs, all } => {
+        Command::Cases { files, cwd, model_only, model, jobs, runs, all } => {
             let mut cfg = config::Config::load(&config)?;
             if let (Some(model), Some(classifier)) = (model, cfg.classifier.as_mut()) {
                 classifier.model = model;
             }
             let cwd = cwd.unwrap_or_else(cases::default_cwd);
-            let passed = cases::run(&cfg, &cases::Options { files, cwd, model_only, jobs, all })?;
+            let passed = cases::run(&cfg, &cases::Options { files, cwd, model_only, jobs, runs, all })?;
             return Ok(ExitCode::from(if passed { 0 } else { 1 }));
         }
         Command::Compare { a, b, top } => replay::compare(&a, &b, top)?,
