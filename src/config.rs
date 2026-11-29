@@ -63,6 +63,8 @@ pub struct Classifier {
     pub timeout_s: u64,
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// Sent only when set: some models refuse it.
+    pub temperature: Option<f32>,
     /// How much of what the user said the model is shown: the first line
     /// and the latest, to this many lines and characters.
     #[serde(default = "default_intent_lines")]

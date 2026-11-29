@@ -9,16 +9,27 @@
 
 mode = "observe"
 
-# Haiku, asked through pi, which holds the sign-in. Each question starts a pi:
-# about a second of that is pi starting.
+# Haiku, at Anthropic's OpenAI-compatible endpoint, with an API key.
 [classifier]
-command = [
-  "pi", "-p", "-ne", "-nt", "--no-mcp", "-ns", "-np", "-nc", "--no-session",
-  "--offline", "--thinking", "off",
-  "--model", "{model}", "--system-prompt", "{system}",
-]
-model      = "anthropic/claude-haiku-5-5"
+url        = "https://api.anthropic.com/v1"
+model      = "claude-haiku-5-5"
+key        = { env = "THOUHALT_API_KEY" }
 timeout_s  = 60
+# It thinks before it answers, and that is counted: at 400 a third of its
+# answers were cut off before the verdict.
+max_tokens = 2000
+
+# Haiku through pi's sign-in, with no key. Not a fair trial of it: pi adds
+# its own preamble to the prompt, and starting pi is about a second a call.
+#
+# [classifier]
+# command = [
+#   "pi", "-p", "-ne", "-nt", "--no-mcp", "-ns", "-np", "-nc", "--no-session",
+#   "--offline", "--thinking", "off",
+#   "--model", "{model}", "--system-prompt", "{system}",
+# ]
+# model      = "anthropic/claude-haiku-5-5"
+# timeout_s  = 60
 
 # The local model instead, through LiteLLM:
 #
@@ -28,6 +39,7 @@ timeout_s  = 60
 # key        = { env = "THOUHALT_API_KEY" }
 # timeout_s  = 60
 # max_tokens = 1500
+# temperature = 0
 
 [paths]
 # A Construct has a terminal and a person at it: what is on no list is a
@@ -65,6 +77,8 @@ write = [
   "~/.pi/agent/mcp.json",
   "~/.claude/settings.json",
   "~/.claude/jobs",
+  # Claude Code's own notes on a project
+  "~/.claude/projects/*/memory",
   "/run/user/1000/agent-face",
 ]
 

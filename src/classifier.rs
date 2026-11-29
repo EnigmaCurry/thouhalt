@@ -116,9 +116,8 @@ fn run(classifier: &Classifier, command: &[String], cwd: &str, system: &str, use
 /// Asks an OpenAI-compatible endpoint.
 fn post(classifier: &Classifier, system: &str, user: &str) -> Result<String> {
     let base = classifier.url.as_deref().unwrap_or_default();
-    let body = json!({
+    let mut body = json!({
         "model": classifier.model,
-        "temperature": 0,
         "max_tokens": classifier.max_tokens,
         "messages": [
             { "role": "system", "content": system },
@@ -126,6 +125,9 @@ fn post(classifier: &Classifier, system: &str, user: &str) -> Result<String> {
         ],
     });
 
+    if let Some(temperature) = classifier.temperature {
+        body["temperature"] = json!(temperature);
+    }
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(classifier.timeout_s)).build();
     let mut call = agent.post(&url);
@@ -147,7 +149,8 @@ fn post(classifier: &Classifier, system: &str, user: &str) -> Result<String> {
 /// Reads the verdict out of a model's answer, which may have reasoning or a
 /// code fence around the JSON.
 fn read(text: &str) -> Result<Verdict> {
-    let end = text.rfind('}').ok_or_else(|| anyhow!("no JSON in the answer"))?;
+    let shown: String = text.trim().chars().take(160).collect();
+    let end = text.rfind('}').ok_or_else(|| anyhow!("no JSON in the answer: {shown:?}"))?;
     // The verdict is the last object in the answer: try each `{` from the end.
     let value = text[..end]
         .rmatch_indices('{')

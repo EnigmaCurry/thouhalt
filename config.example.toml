@@ -16,6 +16,7 @@ mode = "observe"
 # key        = { env = "THOUHALT_API_KEY" }
 # timeout_s  = 20
 # max_tokens = 400
+# temperature = 0              # sent only when set: some models refuse it
 
 # A whitelist. The first match decides:
 #   in `protected`  no read, no write, whatever else lists it
