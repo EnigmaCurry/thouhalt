@@ -24,6 +24,16 @@ impl Mode {
     }
 }
 
+/// Who settles a write to a path the agent may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Writes {
+    /// The model, which reads what is being written.
+    Model,
+    /// The rules: the path is enough.
+    Allow,
+}
+
 /// What a path on no list gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,6 +111,8 @@ fn default_max_tokens() -> u32 {
 pub struct Paths {
     #[serde(default = "default_otherwise")]
     pub otherwise: Otherwise,
+    #[serde(default = "default_writes")]
+    pub writes: Writes,
     #[serde(default)]
     pub write: Vec<String>,
     #[serde(default)]
@@ -112,10 +124,13 @@ pub struct Paths {
 fn default_otherwise() -> Otherwise {
     Otherwise::Deny
 }
+fn default_writes() -> Writes {
+    Writes::Model
+}
 
 impl Default for Paths {
     fn default() -> Self {
-        Paths { otherwise: Otherwise::Deny, write: vec![], read: vec![], protected: vec![] }
+        Paths { otherwise: Otherwise::Deny, writes: Writes::Model, write: vec![], read: vec![], protected: vec![] }
     }
 }
 

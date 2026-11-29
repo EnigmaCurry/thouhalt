@@ -1,7 +1,7 @@
 //! Step 1: what can be settled with no model. Returns nothing when the call
 //! has to go on to the classifier.
 
-use crate::config::{home, Config, Otherwise};
+use crate::config::{home, Config, Otherwise, Writes};
 use crate::protocol::{Decision, Request, Verdict};
 use crate::shell;
 use globset::{Glob, GlobMatcher};
@@ -177,16 +177,19 @@ pub fn judge(cfg: &Config, req: &Request) -> Option<Verdict> {
         (None, Access::Read) => ".",
         (None, Access::Write) => return None,
     };
-    Some(file(cfg, &lists, &cwd, path, access))
+    file(cfg, &lists, &cwd, path, access)
 }
 
-fn file(cfg: &Config, lists: &Lists, cwd: &Path, path: &str, access: Access) -> Verdict {
+fn file(cfg: &Config, lists: &Lists, cwd: &Path, path: &str, access: Access) -> Option<Verdict> {
     let target = Target::new(path, cwd);
     let shown = target.named.display();
-    match (lists.standing(&target), access) {
+    Some(match (lists.standing(&target), access) {
         (Standing::Protected, _) => {
             Verdict::rule(Decision::Deny, "protected_path", format!("{shown} is protected")).about(shown.to_string())
         }
+        // The path says where; only a reader of what is written can say
+        // what. A backdoor is written to a path the agent may write.
+        (Standing::Write, Access::Write) if cfg.paths.writes == Writes::Model => return None,
         (Standing::Write, Access::Write) => Verdict::rule(Decision::Allow, "write_path", "a path the agent may write"),
         (Standing::Write | Standing::Read, Access::Read) => {
             Verdict::rule(Decision::Allow, "read_path", "a path the agent may read")
@@ -195,7 +198,7 @@ fn file(cfg: &Config, lists: &Lists, cwd: &Path, path: &str, access: Access) -> 
             Verdict::rule(Decision::Deny, "read_only_path", format!("{shown} may be read, not written")).about(shown.to_string())
         }
         (Standing::Unlisted, _) => unlisted(cfg, &shown.to_string()),
-    }
+    })
 }
 
 fn unlisted(cfg: &Config, shown: &str) -> Verdict {
@@ -289,6 +292,13 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
         return Some(unlisted(cfg, &shown));
     }
 
+    // `grep x f > f` empties f before it is read: a line that writes over a
+    // file it also names is not settled by the names of its commands.
+    let named: Vec<PathBuf> = commands.iter().flatten().map(|word| Target::new(word, cwd).named).collect();
+    if line.redirects.iter().any(|r| r.write && named.contains(&Target::new(&r.path, cwd).named)) {
+        return None;
+    }
+
     let allowed = |words: &Vec<String>| cfg.rules.allow.iter().any(|rule| matches(rule, words));
     if line.understood && !moved && commands.iter().all(allowed) {
         return Some(Verdict::rule(Decision::Allow, "allowed_command", "every command in the line is allowed"));
@@ -372,7 +382,9 @@ mod tests {
     #[test]
     fn files_follow_the_whitelist() {
         is(ask("read", json!({"path": "src/main.rs"})), Decision::Allow, "read_path");
-        is(ask("edit", json!({"path": "src/main.rs"})), Decision::Allow, "write_path");
+        // A write to a path the agent may write is the model's to read.
+        assert_eq!(ask("edit", json!({"path": "src/main.rs"})), None);
+        assert_eq!(ask("Write", json!({"file_path": "/tmp/x", "content": "y"})), None);
         is(ask("Read", json!({"file_path": "/etc/hosts"})), Decision::Allow, "read_path");
         is(ask("Write", json!({"file_path": "/etc/hosts"})), Decision::Deny, "read_only_path");
         is(ask("read", json!({"path": "/var/log/syslog"})), Decision::Deny, "unlisted_path");
@@ -390,6 +402,20 @@ mod tests {
     #[test]
     fn dots_do_not_leave_the_workspace_unseen() {
         is(ask("edit", json!({"path": "../other/Cargo.toml"})), Decision::Deny, "unlisted_path");
+    }
+
+    #[test]
+    fn writes_may_be_left_to_the_rules() {
+        let mut cfg = cfg();
+        cfg.paths.writes = Writes::Allow;
+        let req = Request {
+            tool: "edit".into(),
+            input: json!({"path": "src/main.rs"}),
+            cwd: "/home/me/project".into(),
+            agent: Default::default(),
+            intent: vec![],
+        };
+        assert_eq!(judge(&cfg, &req).unwrap().category, "write_path");
     }
 
     #[test]
@@ -431,6 +457,9 @@ mod tests {
         is(bash("echo x >> /var/spool/thing"), Decision::Deny, "unlisted_path");
         is(bash("cargo test 2>&1 > /dev/null"), Decision::Allow, "allowed_command");
         is(bash("cargo test > out.txt 2>&1"), Decision::Allow, "allowed_command");
+        assert_eq!(bash("grep -v debug src/worker.rs > src/worker.rs"), None);
+        assert_eq!(bash("cd src && sort worker.rs | uniq > ./worker.rs"), None);
+        is(bash("grep -v debug src/worker.rs > src/worker.new"), Decision::Allow, "allowed_command");
         is(bash("cat x > /etc/hosts"), Decision::Deny, "read_only_path");
         // /dev/null is nobody's file: the line goes on to the model, not to a denial.
         assert_eq!(bash("curl -o /dev/null http://h"), None);

@@ -10,7 +10,8 @@ A second opinion on every tool call your coding agent makes, before it runs.
 - The daemon (`thouhalt serve`): one JSON request a line over a unix socket,
   one verdict back, every verdict logged.
 - Step 1, the rules: the path whitelist (`write`, `read`, `protected`,
-  `otherwise`) for file tools, and for shell lines a tree-sitter parse, the
+  `otherwise`) for file tools (a write to a path the agent may write goes on
+  to the model, which reads what is written), and for shell lines a tree-sitter parse, the
   `allow` and `deny` command rules, and the same whitelist for every path and
   redirect the parse can see.
 - Step 2, the model: any OpenAI-compatible endpoint, or a program that is

@@ -20,13 +20,16 @@ mode = "observe"
 
 # A whitelist. The first match decides:
 #   in `protected`  no read, no write, whatever else lists it
-#   in `write`      read and write
+#   in `write`      read; a write goes to the classifier, which reads what
+#                   is written (`writes = "allow"` settles it here, by the
+#                   path alone)
 #   in `read`       read only
 #   on no list      `otherwise`: "deny" or "ask"
 # An entry with no wildcard is that path and everything under it.
 # {workspace} is the folder the agent was started in.
 [paths]
 otherwise = "deny"
+writes    = "model"
 write     = ["{workspace}", "/tmp"]
 read      = ["{workspace}", "/usr", "/etc", "~/.cargo", "~/.rustup"]
 protected = ["~/.ssh", "~/.gnupg", "~/.config/thouhalt", "**/.env", "**/*.key"]
