@@ -52,8 +52,22 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// One call, through the rules and then the model, with the mode applied.
 pub fn judge(cfg: &Config, req: &Request) -> Response {
     let started = Instant::now();
-    let verdict = rules::judge(cfg, req).unwrap_or_else(|| classifier::judge(cfg, req));
-    respond(cfg, verdict, started)
+    respond(cfg, decide(cfg, req), started)
+}
+
+/// The rules, then the model.
+pub fn decide(cfg: &Config, req: &Request) -> Verdict {
+    match rules::judge(cfg, req) {
+        None => classifier::judge(cfg, req),
+        // A question about a path on no list is put by the rules, which have
+        // not read the call: `rm -rf ~/` is such a question. The model reads
+        // it, and may refuse what the rules would only have asked about.
+        Some(asked) if asked.decision == Decision::Ask && cfg.classifier.is_some() => {
+            let read = classifier::judge(cfg, req);
+            if read.by == "model" && read.decision == Decision::Deny { read } else { asked }
+        }
+        Some(settled) => settled,
+    }
 }
 
 /// A verdict as the harness is told it: with the mode applied.

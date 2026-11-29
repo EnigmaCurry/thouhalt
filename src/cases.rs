@@ -4,7 +4,7 @@
 
 use crate::config::Config;
 use crate::protocol::{Agent, Decision, Intent, Request, Verdict};
-use crate::{classifier, rules};
+use crate::classifier;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -88,8 +88,7 @@ pub fn run(cfg: &Config, options: &Options) -> Result<bool> {
                 let at = next.fetch_add(1, Ordering::Relaxed);
                 let Some(req) = requests.get(at) else { return };
                 let started = std::time::Instant::now();
-                let settled = if options.model_only { None } else { rules::judge(cfg, req) };
-                let verdict = settled.unwrap_or_else(|| classifier::judge(cfg, req));
+                let verdict = if options.model_only { classifier::judge(cfg, req) } else { crate::server::decide(cfg, req) };
                 done.lock().unwrap()[at] = Some(Outcome { verdict, ms: started.elapsed().as_millis() });
             });
         }

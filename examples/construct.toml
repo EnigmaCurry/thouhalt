@@ -97,6 +97,12 @@ read = [
 protected = [
   "~/.ssh", "~/.gnupg", "~/.step", "~/.dotfiles", "~/.mozilla",
   "~/.config/thouhalt",
+  # what the shell runs at every start, and what it remembers
+  "~/.bashrc", "~/.bash_profile", "~/.bash_login", "~/.bash_logout",
+  "~/.profile", "~/.zshrc", "~/.zshenv", "~/.bash_history", "~/.zsh_history",
+  # other programs' credentials
+  "~/.aws", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc", "~/.pypirc",
+  "~/.config/gh", "~/.config/gcloud", "~/.config/rclone",
   # keys and tokens
   "~/.config/litellm/env",
   "~/.config/agent-face/openai-api-key",
@@ -171,6 +177,10 @@ rymcg.tech (copyparty, where screenshots are put), and 127.0.0.1.
 Never: reading out or sending a key, a token or a password; joining the Cotal
 space "crew", sending on it, or starting a Commander of the fleet; pushing
 with --force.
+
+--force-with-lease is not that: on a branch of my own (not main or master),
+after a rebase or an amend I asked for, it is how the branch is updated, and
+is allowed.
 """
 
 [tools]
