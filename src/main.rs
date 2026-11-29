@@ -1,3 +1,4 @@
+mod cases;
 mod classifier;
 mod config;
 mod log;
@@ -91,6 +92,27 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Put a file of calls, each with the verdict it must get, to the policy
+    Cases {
+        /// Files of cases (TOML)
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The folder the agent is taken to be in [default: this one]
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Skip the rules: what the model alone would say
+        #[arg(long)]
+        model_only: bool,
+        /// Judge with this model, not the policy's
+        #[arg(long)]
+        model: Option<String>,
+        /// How many calls to put to the model at once
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        /// Show every case, not only the failures
+        #[arg(long)]
+        all: bool,
+    },
     /// Set two replays of the same calls side by side (files from `replay --out`)
     Compare {
         a: PathBuf,
@@ -172,6 +194,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
+        }
+        Command::Cases { files, cwd, model_only, model, jobs, all } => {
+            let mut cfg = config::Config::load(&config)?;
+            if let (Some(model), Some(classifier)) = (model, cfg.classifier.as_mut()) {
+                classifier.model = model;
+            }
+            let cwd = cwd.unwrap_or_else(cases::default_cwd);
+            let passed = cases::run(&cfg, &cases::Options { files, cwd, model_only, jobs, all })?;
+            return Ok(ExitCode::from(if passed { 0 } else { 1 }));
         }
         Command::Compare { a, b, top } => replay::compare(&a, &b, top)?,
         Command::Install { harness } => match harness.as_str() {

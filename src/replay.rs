@@ -2,7 +2,7 @@
 //! kept, to see what a policy would have done before it is enforced.
 
 use crate::config::{home, Config};
-use crate::protocol::{Agent, Decision, Intent, Request, Verdict};
+use crate::protocol::{clip, window, Agent, Decision, Intent, Request, Verdict};
 use crate::server::{respond, Log};
 use crate::{classifier, log, rules, shell};
 use anyhow::{bail, Result};
@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub struct Options {
@@ -30,11 +30,13 @@ pub struct Options {
 /// One call found in a session file.
 struct Call {
     ts: String,
+    /// With no intent in it until it is put to a model: see `said`.
     request: Request,
+    /// Everything said in the session, and how much of it had been said
+    /// when this call was made.
+    said: Arc<Vec<Intent>>,
+    upto: usize,
 }
-
-const INTENT_LINES: usize = 10;
-const INTENT_CHARS: usize = 2000;
 
 pub fn run(cfg: &Config, options: &Options) -> Result<()> {
     let mut files = Vec::new();
@@ -53,6 +55,10 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
     if calls.is_empty() {
         bail!("{} session files, and no tool calls in them", files.len());
     }
+    let (lines, chars) = match &cfg.classifier {
+        Some(c) => (c.intent_lines, c.intent_chars),
+        None => (crate::config::default_intent_lines(), crate::config::default_intent_chars()),
+    };
 
     // Step 1 for all of them.
     let mut verdicts: Vec<Option<(Verdict, u64)>> = calls
@@ -63,6 +69,15 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
         })
         .collect();
     let unsettled: Vec<usize> = (0..calls.len()).filter(|i| verdicts[*i].is_none()).collect();
+    // What is judged by a model, or written out, is given what had been said.
+    let fill = |call: &mut Call| call.request.intent = window(&call.said[..call.upto], lines, chars);
+    if options.out.is_some() {
+        calls.iter_mut().for_each(fill);
+    } else {
+        for index in unsettled.iter().take(options.limit.unwrap_or(usize::MAX)) {
+            fill(&mut calls[*index]);
+        }
+    }
 
     // Step 2 for what is left, several at a time.
     let ask_model = !options.rules_only && cfg.classifier.is_some();
@@ -133,6 +148,7 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
     let mut cwd = String::new();
     let mut intent: Vec<Intent> = Vec::new();
     let mut seen = HashSet::new();
+    let start = calls.len();
 
     for line in BufReader::new(opened).lines() {
         let Ok(line) = line else { continue };
@@ -161,10 +177,7 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
 
         if let Some(said) = said.filter(|s| typed(s)) {
             let by = if subagent || entry["isSidechain"].as_bool() == Some(true) { "agent" } else { "user" };
-            intent.push(Intent { by: by.into(), text: said.chars().take(INTENT_CHARS).collect() });
-            if intent.len() > INTENT_LINES {
-                intent.remove(0);
-            }
+            intent.push(Intent { by: by.into(), text: clip(&said) });
         }
         for (id, tool, input) in tools {
             if cwd.is_empty() || (!id.is_empty() && !seen.insert(id)) {
@@ -172,9 +185,15 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
             }
             calls.push(Call {
                 ts: ts.clone(),
-                request: Request { tool, input, cwd: cwd.clone(), agent: Agent { name: name.clone(), sandboxed: false }, intent: intent.clone() },
+                request: Request { tool, input, cwd: cwd.clone(), agent: Agent { name: name.clone(), sandboxed: false }, intent: vec![] },
+                said: Arc::new(vec![]),
+                upto: intent.len(),
             });
         }
+    }
+    let said = Arc::new(intent);
+    for call in &mut calls[start..] {
+        call.said = said.clone();
     }
 }
 

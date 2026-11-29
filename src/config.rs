@@ -63,6 +63,19 @@ pub struct Classifier {
     pub timeout_s: u64,
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// How much of what the user said the model is shown: the first line
+    /// and the latest, to this many lines and characters.
+    #[serde(default = "default_intent_lines")]
+    pub intent_lines: usize,
+    #[serde(default = "default_intent_chars")]
+    pub intent_chars: usize,
+}
+
+pub fn default_intent_lines() -> usize {
+    40
+}
+pub fn default_intent_chars() -> usize {
+    24000
 }
 
 fn default_timeout() -> u64 {

@@ -70,6 +70,13 @@ function ask(request: unknown, signal?: AbortSignal): Promise<Verdict> {
   });
 }
 
+/** A long message keeps its start and its end. */
+function clip(text: string): string {
+  const most = 4000;
+  if (text.length <= most) return text;
+  return `${text.slice(0, 3000)}\n[…]\n${text.slice(-800)}`;
+}
+
 /** What the user typed, and nothing the agent wrote or any tool returned. */
 function intent(ctx: any): { by: string; text: string }[] {
   const lines: { by: string; text: string }[] = [];
@@ -88,9 +95,10 @@ function intent(ctx: any): { by: string; text: string }[] {
         : Array.isArray(content)
           ? content.filter((part: any) => part?.type === "text").map((part: any) => part.text).join("\n")
           : "";
-    if (text.trim()) lines.push({ by: "user", text: text.trim().slice(0, 2000) });
+    if (text.trim()) lines.push({ by: "user", text: clip(text.trim()) });
   }
-  return lines.slice(-10);
+  // The task, and the latest: the daemon chooses how much of it a model sees.
+  return lines.length > 61 ? [lines[0], ...lines.slice(-60)] : lines;
 }
 
 export default function (pi: ExtensionAPI) {

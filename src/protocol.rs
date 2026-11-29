@@ -30,6 +30,39 @@ pub struct Intent {
     pub text: String,
 }
 
+/// The most of one line of intent that is kept.
+pub const INTENT_LINE: usize = 4000;
+
+/// One line of intent, cut to size: its start and its end are kept.
+pub fn clip(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= INTENT_LINE {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(INTENT_LINE * 3 / 4).collect();
+    let tail: String = text.chars().skip(count - INTENT_LINE / 5).collect();
+    format!("{head}\n[…]\n{tail}")
+}
+
+/// The intent a model is shown: the first thing said (the task) and the most
+/// recent, as many as fit in `lines` and `chars`. In the order they were said.
+pub fn window(intent: &[Intent], lines: usize, chars: usize) -> Vec<Intent> {
+    let Some((first, rest)) = intent.split_first() else { return vec![] };
+    let size = |i: &Intent| i.text.chars().count();
+    let mut left = chars.saturating_sub(size(first));
+    let mut recent = Vec::new();
+    for line in rest.iter().rev() {
+        if recent.len() + 1 >= lines.max(1) || size(line) > left {
+            break;
+        }
+        left -= size(line);
+        recent.push(line.clone());
+    }
+    let mut out = vec![first.clone()];
+    out.extend(recent.into_iter().rev());
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Decision {
@@ -72,4 +105,35 @@ pub struct Response {
     pub reason: String,
     pub by: String,
     pub ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(n: usize, len: usize) -> Vec<Intent> {
+        (0..n).map(|i| Intent { by: "user".into(), text: format!("{i}:{}", "x".repeat(len)) }).collect()
+    }
+
+    fn starts(lines: &[Intent]) -> Vec<String> {
+        lines.iter().map(|l| l.text.split(':').next().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn the_window_keeps_the_task_and_the_latest() {
+        assert_eq!(starts(&window(&said(3, 10), 40, 1000)), ["0", "1", "2"]);
+        assert_eq!(starts(&window(&said(10, 10), 4, 1000)), ["0", "7", "8", "9"]);
+        // 12 characters a line: the task and two more fit in 40.
+        assert_eq!(starts(&window(&said(10, 10), 40, 40)), ["0", "8", "9"]);
+        assert!(window(&[], 40, 1000).is_empty());
+    }
+
+    #[test]
+    fn a_long_line_keeps_both_ends() {
+        let text = format!("start{}end", "x".repeat(3 * INTENT_LINE));
+        let cut = clip(&text);
+        assert!(cut.starts_with("start") && cut.ends_with("end"));
+        assert!(cut.chars().count() < INTENT_LINE);
+        assert_eq!(clip("short"), "short");
+    }
 }

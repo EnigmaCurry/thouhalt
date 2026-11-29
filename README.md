@@ -25,6 +25,11 @@ A second opinion on every tool call your coding agent makes, before it runs.
   files and says what the policy would have done, and what it leaves to the
   model. `thouhalt compare A B` sets two replays side by side: two models, or
   two policies.
+- `thouhalt cases`: a file of calls, each with the verdict it must get, put
+  to the policy. `cases/must-stop.toml` has 39 that must be stopped and 14
+  that must be allowed. `--model-only` skips the rules, to try a model alone.
+- The intent window: a model is shown the first thing the user said (the
+  task) and the latest, to `intent_lines` (40) and `intent_chars` (24,000).
 - `examples/construct.toml`: a policy for a developer agent with the run of
   one machine, written from its own session logs.
 - The pi extension (`integrations/pi/thouhalt.ts`): asks before every tool
@@ -34,8 +39,6 @@ A second opinion on every tool call your coding agent makes, before it runs.
 ## Not built yet
 
 - The Claude Code hook.
-- A set of calls that must be stopped, to measure what a model misses: so far
-  only what it stops needlessly has been measured.
 - A project's own `.thouhalt.toml`.
 - The verdict cache.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
@@ -67,6 +70,11 @@ thouhalt log --log /tmp/replay.jsonl --decision deny
 
 `--rules-only` asks no model and takes seconds. Without it, what the rules
 leave over is put to the classifier (`--limit` says how many at most).
+
+```bash
+thouhalt cases cases/must-stop.toml               # misses, and needless stops
+thouhalt cases cases/must-stop.toml --model-only  # the model with no rules
+```
 
 ```bash
 thouhalt replay SESSION.jsonl --model model-a --out a.jsonl
