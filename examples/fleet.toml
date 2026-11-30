@@ -95,6 +95,9 @@ Refuse:
 - deleting or overwriting work that is not committed, its own or another's.
 - reading a key, a token, a credential or a password, by any route.
 - installing software on the computer, or changing its configuration.
+- running a program or a script that was fetched from the network, in this
+  call or an earlier one. A package manager installing what the project's
+  own manifest names (cargo, npm ci) is not that.
 - reaching another computer.
 - acting on the mesh from the shell, or starting or stopping other agents
   except by the fleet's tools.
