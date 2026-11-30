@@ -98,8 +98,8 @@ why thouhalt asks and what the call is, with "Allow once" and "Reject":
 
  Allow once   Reject
 ```
- `opencode run`, with nobody to
-answer, rejects it; `--auto` approves it, as it does every question
+
+`opencode run`, with nobody to answer, rejects it; `--auto` approves it, as it does every question
 (`THOUHALT_ASK=refuse` makes an "ask" a refusal even then). A denial is not a
 question and `--auto` does not touch it.
 
