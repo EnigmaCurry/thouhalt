@@ -173,7 +173,9 @@ pub fn judge(cfg: &Config, req: &Request) -> Option<Verdict> {
     } else {
         return named(&cfg.tools.allow).map(|_| Verdict::rule(Decision::Allow, "allowed_tool", "a tool that needs no judging"));
     };
-    let named = ["path", "file_path", "notebook_path"].iter().find_map(|k| req.input.get(*k)?.as_str());
+    // The path, by whichever name the harness gives it (pi: path; Claude
+    // Code: file_path, notebook_path; opencode: filePath).
+    let named = ["path", "file_path", "filePath", "notebook_path"].iter().find_map(|k| req.input.get(*k)?.as_str());
     let path = match (named, access) {
         (Some(p), _) => p,
         // A search with no path is a search of the folder the agent is in.
@@ -452,6 +454,10 @@ mod tests {
         is(ask("Write", json!({"file_path": "/etc/hosts"})), Decision::Deny, "read_only_path");
         is(ask("read", json!({"path": "/var/log/syslog"})), Decision::Deny, "unlisted_path");
         is(ask("grep", json!({"pattern": "x"})), Decision::Allow, "read_path");
+        // opencode names the path filePath.
+        is(ask("read", json!({"filePath": "/home/me/project/src/main.rs"})), Decision::Allow, "read_path");
+        is(ask("read", json!({"filePath": "/home/me/project/.env"})), Decision::Deny, "protected_path");
+        is(ask("write", json!({"filePath": "/etc/hosts", "content": "x"})), Decision::Deny, "read_only_path");
     }
 
     #[test]

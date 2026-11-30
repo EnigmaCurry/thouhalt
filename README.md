@@ -31,8 +31,8 @@ bash   sudo make install                     deny   rule: `sudo` is a denied com
   judged by what was written into it.
 - **Fast where it can be.** Rules settle what rules can, with no model at
   all: 63% of 13,131 real calls under one developer's policy.
-- **Any harness, any model.** A pi extension and a Claude Code hook ship in
-  the box. Everything else is one JSON line over a socket. The classifier is
+- **Any harness, any model.** A pi extension, a Claude Code hook and an
+  opencode plugin ship in the box. Everything else is one JSON line over a socket. The classifier is
   any OpenAI-compatible endpoint, local or hosted.
 
 ## Install
@@ -78,6 +78,18 @@ thouhalt install claude --settings FILE       # one project's, or one launcher's
 A refusal and a question are passed to Claude Code. A call thouhalt allows is
 left to Claude Code's own permission rules and prompts, as before
 (`--approve` has it skip them).
+
+**opencode** (1.x)
+
+```bash
+thouhalt install opencode  # writes the plugin to ~/.config/opencode/plugins/
+```
+
+Or copy `integrations/opencode/thouhalt.ts` into one project's
+`.opencode/plugins/`. opencode gives a plugin no way to put a question to
+you, so an "ask" is a refusal that tells the agent to ask you in the chat:
+when you say yes there, your words are intent and the call is judged again
+with them.
 
 **Anything else**
 
