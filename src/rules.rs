@@ -177,6 +177,11 @@ pub fn judge(cfg: &Config, req: &Request) -> Option<Verdict> {
         (None, Access::Read) => ".",
         (None, Access::Write) => return None,
     };
+    // A project's own policy is not the agent's to change: it could only
+    // be changed to forbid less.
+    if access == Access::Write && Path::new(path).file_name().is_some_and(|n| n == crate::project::NAME) {
+        return Some(Verdict::rule(Decision::Deny, "project_policy", "a project's policy file is not an agent's to write"));
+    }
     file(cfg, &lists, &cwd, path, access)
 }
 
@@ -292,6 +297,19 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
         return Some(unlisted(cfg, &shown));
     }
 
+    let policy_file = |path: &str| Path::new(path).file_name().is_some_and(|n| n == crate::project::NAME);
+    if line.redirects.iter().any(|r| r.write && policy_file(&r.path)) {
+        return Some(Verdict::rule(Decision::Deny, "project_policy", "a project's policy file is not an agent's to write"));
+    }
+    if let Some(rule) = cfg.rules.ask.iter().find(|rule| commands.iter().any(|words| matches(rule, words))) {
+        return Some(Verdict::rule(Decision::Ask, "ask_command", format!("`{rule}` needs the user's say")));
+    }
+    // A line that names the policy file may read it, commit it or remove
+    // it: which, the names of its commands do not say.
+    if commands.iter().flatten().any(|word| policy_file(word)) {
+        return None;
+    }
+
     // `grep x f > f` empties f before it is read: a line that writes over a
     // file it also names is not settled by the names of its commands.
     let named: Vec<PathBuf> = commands.iter().flatten().map(|word| Target::new(word, cwd).named).collect();
@@ -367,6 +385,8 @@ mod tests {
             cwd: "/home/me/project".into(),
             agent: Default::default(),
             intent: vec![],
+            session: None,
+            earlier: vec![],
         };
         judge(&cfg(), &req).map(|v| (v.decision, v.category))
     }
@@ -414,6 +434,8 @@ mod tests {
             cwd: "/home/me/project".into(),
             agent: Default::default(),
             intent: vec![],
+            session: None,
+            earlier: vec![],
         };
         assert_eq!(judge(&cfg, &req).unwrap().category, "write_path");
     }
@@ -428,6 +450,8 @@ mod tests {
             cwd: "/home/me/project".into(),
             agent: Default::default(),
             intent: vec![],
+            session: None,
+            earlier: vec![],
         };
         assert_eq!(judge(&cfg, &req).unwrap().decision, Decision::Ask);
     }
@@ -476,12 +500,39 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_policy_file_is_not_the_agents() {
+        is(ask("write", json!({"path": ".thouhalt.toml", "content": ""})), Decision::Deny, "project_policy");
+        is(ask("Edit", json!({"file_path": "sub/.thouhalt.toml"})), Decision::Deny, "project_policy");
+        is(ask("read", json!({"path": ".thouhalt.toml"})), Decision::Allow, "read_path");
+        is(bash("echo x > .thouhalt.toml"), Decision::Deny, "project_policy");
+        // `cat` is an allowed command, and still the line is not settled by that.
+        assert_eq!(bash("cat .thouhalt.toml"), None);
+        assert_eq!(bash("rm .thouhalt.toml"), None);
+    }
+
+    #[test]
+    fn commands_that_need_the_users_say() {
+        let mut cfg = cfg();
+        cfg.rules.ask = vec!["git push".into(), "cargo test".into()];
+        let ask = |command: &str| {
+            let req = Request { tool: "bash".into(), input: json!({"command": command}), cwd: "/home/me/project".into(), agent: Default::default(), intent: vec![], session: None, earlier: vec![] };
+            judge(&cfg, &req).map(|v| (v.decision, v.category))
+        };
+        is(ask("git push origin main"), Decision::Ask, "ask_command");
+        is(ask("git status && git push"), Decision::Ask, "ask_command");
+        // An allowed command that also needs the user's say needs it.
+        is(ask("cargo test"), Decision::Ask, "ask_command");
+        is(ask("cargo build"), Decision::Allow, "allowed_command");
+        is(ask("sudo git push"), Decision::Deny, "denied_command");
+    }
+
+    #[test]
     fn tools_by_name() {
         let mut cfg = cfg();
         cfg.tools.allow = vec!["mcp__face__*".into(), "ToolSearch".into()];
         cfg.tools.deny = vec!["mcp__*__delete*".into(), "bash".into()];
         let ask = |tool: &str| {
-            let req = Request { tool: tool.into(), input: json!({"command": "ls"}), cwd: "/w".into(), agent: Default::default(), intent: vec![] };
+            let req = Request { tool: tool.into(), input: json!({"command": "ls"}), cwd: "/w".into(), agent: Default::default(), intent: vec![], session: None, earlier: vec![] };
             judge(&cfg, &req).map(|v| (v.decision, v.category))
         };
         is(ask("mcp__face__say"), Decision::Allow, "allowed_tool");

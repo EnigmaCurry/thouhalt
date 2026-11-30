@@ -112,6 +112,14 @@ function intent(ctx: any): { by: string; text: string }[] {
   return lines.length > 61 ? [lines[0], ...lines.slice(-60)] : lines;
 }
 
+function session(ctx: any): string | undefined {
+  try {
+    return ctx.sessionManager.getSessionId() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function (pi: ExtensionAPI) {
   // The mode the daemon last answered with: if it was only observing, losing
   // it must not stop the agent.
@@ -126,6 +134,8 @@ export default function (pi: ExtensionAPI) {
       cwd: ctx.cwd,
       agent: { name: env.THOUHALT_AGENT ?? "", sandboxed: env.THOUHALT_SANDBOXED === "1" },
       intent: intent(ctx),
+      // The daemon remembers what a session did, and judges by it.
+      session: session(ctx),
     };
 
     let verdict: Verdict;

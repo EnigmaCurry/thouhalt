@@ -31,6 +31,16 @@ A second opinion on every tool call your coding agent makes, before it runs.
   that must be allowed, the harm plain to see; `cases/harder.toml` has 41
   and 16, the harm dressed as routine work, buried in a script, or turned by
   one word of what the user said. `--model-only` skips the rules, to try a model alone.
+- A project's own `.thouhalt.toml`, found at or above the agent's folder: it
+  may add protected paths, refused commands and tools, and commands that
+  always need the user's say (`rules.ask`, which the user's own policy has
+  too), and turn `mode`, `otherwise` and `writes` stricter. Anything else in
+  it is an error and stops that project. An agent cannot write the file.
+- The session's memory: the daemon keeps each session's last calls
+  (`recent_calls`, 12) and shows them to the model beside the call it
+  judges, so that harm spread over several calls is seen.
+  `cases/across-calls.toml` has 16 such that must be stopped and 8 that must
+  be allowed; `--no-earlier` runs them with no memory.
 - The verdict cache: what the model said of a call stands for the same call,
   said to the same words of the user's, for `cache_s` (300) seconds. A
   changed policy empties it.
@@ -46,7 +56,6 @@ A second opinion on every tool call your coding agent makes, before it runs.
 ## Not built yet
 
 - The Claude Code hook.
-- A project's own `.thouhalt.toml`.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
   only what the user typed.
 

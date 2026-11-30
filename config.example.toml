@@ -18,6 +18,8 @@ mode = "observe"
 # max_tokens = 400
 # temperature = 0              # sent only when set: some models refuse it
 # cache_s    = 300             # a verdict stands this long for the same call; 0: never
+# recent_calls = 12            # the session's earlier calls shown to the model; 0: none
+# recent_chars = 1500          # how much of each
 
 # A whitelist. The first match decides:
 #   in `protected`  no read, no write, whatever else lists it
@@ -46,6 +48,7 @@ allow = [
   "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg",
 ]
 deny = ["sudo"]
+ask  = []                        # commands that always need your say, e.g. "git push"
 
 # Read by the classifier, in plain words.
 [policy]

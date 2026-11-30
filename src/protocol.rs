@@ -13,6 +13,51 @@ pub struct Request {
     pub agent: Agent,
     #[serde(default)]
     pub intent: Vec<Intent>,
+    /// The agent's session, if the harness has a name for it: the daemon
+    /// remembers what each session did, to judge a call by what came before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// What the agent did just before, oldest first. A harness may leave
+    /// this out and name its `session`: the daemon then fills it in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Earlier>,
+}
+
+/// A call the agent made before this one, and what was decided of it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Earlier {
+    pub tool: String,
+    pub input: Value,
+    /// "allow", "ask" or "deny".
+    pub verdict: String,
+}
+
+impl Earlier {
+    /// A call as it is remembered: its long strings cut to size.
+    pub fn of(req: &Request, verdict: Decision, most: usize) -> Earlier {
+        let verdict = match verdict {
+            Decision::Allow => "allow",
+            Decision::Ask => "ask",
+            Decision::Deny => "deny",
+        };
+        Earlier { tool: req.tool.clone(), input: shorten(&req.input, most), verdict: verdict.into() }
+    }
+}
+
+/// A value with every long string in it cut to `most` characters, its start
+/// and its end kept.
+pub fn shorten(value: &Value, most: usize) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > most => {
+            let count = text.chars().count();
+            let head: String = text.chars().take(most * 3 / 4).collect();
+            let tail: String = text.chars().skip(count - most / 5).collect();
+            Value::String(format!("{head}\n[…]\n{tail}"))
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|v| shorten(v, most)).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), shorten(v, most))).collect()),
+        other => other.clone(),
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

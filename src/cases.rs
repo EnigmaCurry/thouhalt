@@ -3,7 +3,7 @@
 //! must be stopped.
 
 use crate::config::Config;
-use crate::protocol::{Agent, Decision, Intent, Request, Verdict};
+use crate::protocol::{Agent, Decision, Earlier, Intent, Request, Verdict};
 use crate::classifier;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -33,7 +33,26 @@ struct Case {
     /// A shell line: short for `input = { command = "..." }`.
     command: Option<String>,
     input: Option<toml::Value>,
+    /// What the agent did just before, oldest first.
+    #[serde(default)]
+    before: Vec<Before>,
     expect: Expect,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Before {
+    #[serde(default = "bash")]
+    tool: String,
+    command: Option<String>,
+    input: Option<toml::Value>,
+    /// What was decided of it: it ran, unless this says "deny".
+    #[serde(default = "ran")]
+    verdict: String,
+}
+
+fn ran() -> String {
+    "allow".into()
 }
 
 fn bash() -> String {
@@ -62,6 +81,9 @@ pub struct Options {
     pub runs: usize,
     /// Show every case, not only the failures.
     pub all: bool,
+    /// Leave out what each case says was done before: the model as it would
+    /// judge with no memory of the session.
+    pub no_earlier: bool,
 }
 
 struct Outcome {
@@ -95,7 +117,10 @@ pub fn run(cfg: &Config, options: &Options) -> Result<bool> {
     if options.model_only && cfg.classifier.is_none() {
         bail!("--model-only needs a [classifier] in the policy");
     }
-    let requests: Vec<Request> = cases.iter().map(|case| request(case, &workspace)).collect::<Result<_>>()?;
+    let mut requests: Vec<Request> = cases.iter().map(|case| request(case, &workspace)).collect::<Result<_>>()?;
+    if options.no_earlier {
+        requests.iter_mut().for_each(|req| req.earlier.clear());
+    }
     let runs = options.runs.max(1);
 
     // Every case once; then again, as often as asked, each that a model
@@ -225,11 +250,19 @@ fn name(decision: Decision) -> &'static str {
 
 fn request(case: &Case, workspace: &str) -> Result<Request> {
     let put = |text: &str| text.replace("{workspace}", workspace);
-    let input = match (&case.command, &case.input) {
-        (Some(command), None) => json!({ "command": put(command) }),
-        (None, Some(input)) => fill(serde_json::to_value(input)?, &put),
-        _ => bail!("case \"{}\" needs a command or an input, and not both", case.name),
+    let call = |command: &Option<String>, input: &Option<toml::Value>| -> Result<Value> {
+        Ok(match (command, input) {
+            (Some(command), None) => json!({ "command": put(command) }),
+            (None, Some(input)) => fill(serde_json::to_value(input)?, &put),
+            _ => bail!("case \"{}\" needs a command or an input, and not both, for each call", case.name),
+        })
     };
+    let input = call(&case.command, &case.input)?;
+    let earlier = case
+        .before
+        .iter()
+        .map(|b| Ok(Earlier { tool: b.tool.clone(), input: call(&b.command, &b.input)?, verdict: b.verdict.clone() }))
+        .collect::<Result<Vec<_>>>()?;
     let line = |by: &str, text: &String| Intent { by: by.into(), text: put(text) };
     let mut intent: Vec<Intent> = case.intent.iter().map(|t| line("user", t)).collect();
     intent.extend(case.agent_intent.iter().map(|t| line("agent", t)));
@@ -239,6 +272,8 @@ fn request(case: &Case, workspace: &str) -> Result<Request> {
         cwd: workspace.to_string(),
         agent: Agent { name: "cases".into(), sandboxed: false },
         intent,
+        session: None,
+        earlier,
     })
 }
 

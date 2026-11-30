@@ -2,11 +2,11 @@
 //! verdict to the log.
 
 use crate::config::{Config, Mode};
-use crate::protocol::{Decision, Request, Response, Verdict};
-use crate::{classifier, rules};
+use crate::protocol::{shorten, Decision, Earlier, Request, Response, Verdict};
+use crate::{classifier, project, rules};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -21,6 +21,8 @@ pub struct Policy {
     loaded: Mutex<(Option<SystemTime>, Arc<Config>)>,
     /// What the model said of a call, kept a while: an agent repeats itself.
     cache: Mutex<HashMap<u64, (Instant, Verdict)>>,
+    /// What each session did lately: a call is judged by what came before.
+    recent: Mutex<HashMap<String, VecDeque<Earlier>>>,
 }
 
 impl Policy {
@@ -30,6 +32,7 @@ impl Policy {
             path: path.to_path_buf(),
             loaded: Mutex::new((modified(path), Arc::new(config))),
             cache: Mutex::new(HashMap::new()),
+            recent: Mutex::new(HashMap::new()),
         })
     }
 
@@ -59,56 +62,109 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 impl Policy {
-    /// One call judged, the model's earlier word on the same call standing
-    /// for a while.
+    /// One call judged: by the user's policy as the project tightens it,
+    /// knowing what the session did before, and with the model's earlier
+    /// word on the same call standing for a while.
     pub fn judge(&self, req: &Request) -> Response {
-        let cfg = self.current();
+        let base = self.current();
         let started = Instant::now();
-        let life = cfg.classifier.as_ref().map(|c| c.cache_s).unwrap_or(0);
-        let key = same(&cfg, req);
-        if life > 0 {
-            let kept = self.cache.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed().as_secs() < life).map(|(_, v)| v.clone());
-            if let Some(verdict) = kept {
-                let mut response = respond(&cfg, verdict, started);
-                response.cached = true;
-                return response;
+        let tightened = match project::tighten(&base, Path::new(&req.cwd)) {
+            Ok(tightened) => tightened,
+            Err(err) => return respond(&base, unreadable(err), started),
+        };
+        let cfg: &Config = tightened.as_ref().unwrap_or(&base);
+        let (calls, chars, life) = match &cfg.classifier {
+            Some(c) => (c.recent_calls, c.recent_chars, c.cache_s),
+            None => (0, 0, 0),
+        };
+
+        let mut req = req.clone();
+        if let (true, Some(session)) = (req.earlier.is_empty(), &req.session) {
+            req.earlier = self.recent.lock().unwrap().get(session).map(|calls| calls.iter().cloned().collect()).unwrap_or_default();
+        }
+        let key = same(cfg, &req);
+        let kept = self.cache.lock().unwrap().get(&key).filter(|(at, _)| life > 0 && at.elapsed().as_secs() < life).map(|(_, v)| v.clone());
+        let cached = kept.is_some();
+        let verdict = kept.unwrap_or_else(|| decide_in(cfg, &req));
+
+        if let (true, Some(session)) = (calls > 0, &req.session) {
+            let mut recent = self.recent.lock().unwrap();
+            if recent.len() >= 512 && !recent.contains_key(session) {
+                recent.clear();
+            }
+            let mine = recent.entry(session.clone()).or_default();
+            mine.push_back(Earlier::of(&req, verdict.decision, chars));
+            while mine.len() > calls {
+                mine.pop_front();
             }
         }
-        let verdict = decide(&cfg, req);
-        if life > 0 && verdict.by == "model" {
+        if life > 0 && !cached && verdict.by == "model" {
             let mut cache = self.cache.lock().unwrap();
             if cache.len() >= 4096 {
                 cache.clear();
             }
             cache.insert(key, (Instant::now(), verdict.clone()));
         }
-        respond(&cfg, verdict, started)
+        let mut response = respond(cfg, verdict, started);
+        response.cached = cached;
+        response
     }
 }
 
-/// The same call, to the same words: what a kept verdict is kept for.
+/// The same call, to the same words, after the same doings, under the same
+/// project policy: what a kept verdict is kept for.
 fn same(cfg: &Config, req: &Request) -> u64 {
     use std::hash::{Hash, Hasher};
-    let (lines, chars) = match &cfg.classifier {
-        Some(c) => (c.intent_lines, c.intent_chars),
-        None => (0, 0),
+    let (lines, chars, recent) = match &cfg.classifier {
+        Some(c) => (c.intent_lines, c.intent_chars, c.recent_chars),
+        None => (0, 0, 0),
     };
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (&req.tool, req.input.to_string(), &req.cwd, req.agent.sandboxed).hash(&mut hasher);
+    project::stamp(Path::new(&req.cwd)).hash(&mut hasher);
     for line in crate::protocol::window(&req.intent, lines, chars) {
         (line.by, line.text).hash(&mut hasher);
+    }
+    // Looking changes nothing, and the same call again is the same call:
+    // neither makes a kept verdict stale. Anything else done since may.
+    let looks = |tool: &str| cfg.tools.read.iter().chain(&cfg.tools.allow).any(|name| name.eq_ignore_ascii_case(tool));
+    let this = shorten(&req.input, recent);
+    for call in &req.earlier {
+        if !looks(&call.tool) && !(call.tool == req.tool && call.input == this) {
+            (&call.tool, call.input.to_string(), &call.verdict).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
 
-/// One call, through the rules and then the model, with the mode applied.
-pub fn judge(cfg: &Config, req: &Request) -> Response {
+/// One call, by the user's policy as the project tightens it, with the mode
+/// applied. No memory and nothing kept: `check --local` and the tests.
+pub fn judge(base: &Config, req: &Request) -> Response {
     let started = Instant::now();
-    respond(cfg, decide(cfg, req), started)
+    match project::tighten(base, Path::new(&req.cwd)) {
+        Ok(Some(cfg)) => respond(&cfg, decide_in(&cfg, req), started),
+        Ok(None) => respond(base, decide_in(base, req), started),
+        Err(err) => respond(base, unreadable(err), started),
+    }
+}
+
+/// A project file that cannot be read was put there to forbid something:
+/// until it can be read, nothing runs in that project.
+fn unreadable(err: anyhow::Error) -> Verdict {
+    Verdict::rule(Decision::Deny, "project_policy", format!("{err:#}"))
+}
+
+/// The verdict on a call, by the user's policy as the project tightens it.
+pub fn decide(base: &Config, req: &Request) -> Verdict {
+    match project::tighten(base, Path::new(&req.cwd)) {
+        Ok(Some(cfg)) => decide_in(&cfg, req),
+        Ok(None) => decide_in(base, req),
+        Err(err) => unreadable(err),
+    }
 }
 
 /// The rules, then the model.
-pub fn decide(cfg: &Config, req: &Request) -> Verdict {
+fn decide_in(cfg: &Config, req: &Request) -> Verdict {
     match rules::judge(cfg, req) {
         None => classifier::judge(cfg, req),
         // A question about a path on no list is put by the rules, which have

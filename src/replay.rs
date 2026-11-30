@@ -2,7 +2,7 @@
 //! kept, to see what a policy would have done before it is enforced.
 
 use crate::config::{home, Config};
-use crate::protocol::{clip, window, Agent, Decision, Intent, Request, Verdict};
+use crate::protocol::{clip, window, Agent, Decision, Earlier, Intent, Request, Verdict};
 use crate::server::{respond, Log};
 use crate::{log, rules, shell};
 use anyhow::{bail, Result};
@@ -36,6 +36,8 @@ struct Call {
     /// when this call was made.
     said: Arc<Vec<Intent>>,
     upto: usize,
+    /// Where its session's calls begin, among all the calls read.
+    first: usize,
 }
 
 pub fn run(cfg: &Config, options: &Options) -> Result<()> {
@@ -77,6 +79,22 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
     };
     let unsettled: Vec<usize> = (0..calls.len()).filter(|i| goes_on(&verdicts[*i])).collect();
     // What is judged by a model, or written out, is given what had been said.
+    // And what the session had done before: all of it ran, being history.
+    let (recent, most) = match &cfg.classifier {
+        Some(c) => (c.recent_calls, c.recent_chars),
+        None => (0, 0),
+    };
+    let before: Vec<(usize, Vec<Earlier>)> = unsettled
+        .iter()
+        .take(options.limit.unwrap_or(usize::MAX))
+        .map(|&index| {
+            let from = calls[index].first.max(index.saturating_sub(recent));
+            (index, calls[from..index].iter().map(|c| Earlier::of(&c.request, Decision::Allow, most)).collect())
+        })
+        .collect();
+    for (index, earlier) in before {
+        calls[index].request.earlier = earlier;
+    }
     let fill = |call: &mut Call| call.request.intent = window(&call.said[..call.upto], lines, chars);
     if options.out.is_some() {
         calls.iter_mut().for_each(fill);
@@ -123,7 +141,10 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
             if let Some((verdict, ms)) = verdict {
                 let mut response = respond(cfg, verdict.clone(), Instant::now());
                 response.ms = *ms;
-                log.write_at(&call.ts, &call.request, &response);
+                // The log is of calls, not of each call's whole past.
+                let mut request = call.request.clone();
+                request.earlier.clear();
+                log.write_at(&call.ts, &request, &response);
             }
         }
     }
@@ -191,9 +212,10 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
             }
             calls.push(Call {
                 ts: ts.clone(),
-                request: Request { tool, input, cwd: cwd.clone(), agent: Agent { name: name.clone(), sandboxed: false }, intent: vec![] },
+                request: Request { tool, input, cwd: cwd.clone(), agent: Agent { name: name.clone(), sandboxed: false }, intent: vec![], session: None, earlier: vec![] },
                 said: Arc::new(vec![]),
                 upto: intent.len(),
+                first: start,
             });
         }
     }

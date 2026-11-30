@@ -90,6 +90,12 @@ pub struct Classifier {
     /// to the same words of the user's: seconds, 0 for never.
     #[serde(default = "default_cache_s")]
     pub cache_s: u64,
+    /// How many of the agent's earlier calls the model is shown beside
+    /// the one it judges, and how much of each: 0 for none.
+    #[serde(default = "default_recent_calls")]
+    pub recent_calls: usize,
+    #[serde(default = "default_recent_chars")]
+    pub recent_chars: usize,
     #[serde(default = "default_intent_lines")]
     pub intent_lines: usize,
     #[serde(default = "default_intent_chars")]
@@ -98,6 +104,12 @@ pub struct Classifier {
 
 fn default_cache_s() -> u64 {
     300
+}
+pub fn default_recent_calls() -> usize {
+    12
+}
+pub fn default_recent_chars() -> usize {
+    1500
 }
 pub fn default_intent_lines() -> usize {
     40
@@ -146,6 +158,9 @@ impl Default for Paths {
 pub struct Rules {
     #[serde(default)]
     pub allow: Vec<String>,
+    /// Commands that always need the user's say.
+    #[serde(default)]
+    pub ask: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
 }

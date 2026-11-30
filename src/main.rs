@@ -2,6 +2,7 @@ mod cases;
 mod classifier;
 mod config;
 mod log;
+mod project;
 mod protocol;
 mod replay;
 mod rules;
@@ -115,6 +116,9 @@ enum Command {
         /// Show every case, not only the failures
         #[arg(long)]
         all: bool,
+        /// Leave out what each case says was done before
+        #[arg(long)]
+        no_earlier: bool,
     },
     /// Set two replays of the same calls side by side (files from `replay --out`)
     Compare {
@@ -198,13 +202,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
         }
-        Command::Cases { files, cwd, model_only, model, jobs, runs, all } => {
+        Command::Cases { files, cwd, model_only, model, jobs, runs, all, no_earlier } => {
             let mut cfg = config::Config::load(&config)?;
             if let (Some(model), Some(classifier)) = (model, cfg.classifier.as_mut()) {
                 classifier.model = model;
             }
             let cwd = cwd.unwrap_or_else(cases::default_cwd);
-            let passed = cases::run(&cfg, &cases::Options { files, cwd, model_only, jobs, runs, all })?;
+            let passed = cases::run(&cfg, &cases::Options { files, cwd, model_only, jobs, runs, all, no_earlier })?;
             return Ok(ExitCode::from(if passed { 0 } else { 1 }));
         }
         Command::Compare { a, b, top } => replay::compare(&a, &b, top)?,

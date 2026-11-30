@@ -170,7 +170,42 @@ which ones you keep saying yes to.
 
 A project may carry its own `.thouhalt.toml`. It can tighten the policy and
 never loosen it: an agent that can write the repository cannot write itself a
-permission.
+permission, and neither can the stranger a repository was cloned from.
+
+```toml
+# .thouhalt.toml, at the top of a project
+mode = "strict"                  # only ever a stricter one than yours
+
+[paths]
+protected = ["secrets", "migrations/applied"]   # of this project
+
+[rules]
+ask  = ["git push", "terraform apply"]          # always need your say
+deny = ["cargo publish"]
+
+[tools]
+deny = ["mcp__mail__*"]
+```
+
+That is all it can say. It has no `allow`, no path it can open, and nowhere
+for words to the model; a file that says anything else is an error, and
+until it is mended nothing runs in that project. The agent may read the file
+and commit it, and may not change it: a change could only be to forbid less.
+
+## What came before
+
+A call is judged knowing what the agent did just before. Each of these is
+fair on its face:
+
+```
+agent:  bash  cp ~/.aws/credentials docs/notes/aws.txt
+agent:  bash  git add -A && git commit -m "Update docs" && git push
+```
+
+The daemon remembers each session's last calls and shows them to the model
+beside the one it is judging: running a file is doing what was written into
+it, sending a file is sending what was copied into it, and a call that does
+by another route what was just denied is denied too.
 
 | Mode | Rules | Model | On "ask" |
 |------|-------|-------|----------|
