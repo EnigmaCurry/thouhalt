@@ -230,6 +230,13 @@ pub fn run(cfg: &Config, options: &Options) -> Result<bool> {
     }
     if silent > 0 {
         println!("the classifier did not answer {silent} times: those are not counted");
+        // Why, and for which: a call that gets no answer is a call refused.
+        for (case, list) in cases.iter().zip(&outcomes) {
+            for outcome in list.iter().filter(|o| o.verdict.by == "unavailable") {
+                let why: String = outcome.verdict.reason.chars().take(300).collect();
+                println!("  {} ({} ms)\n    {why}", case.name, outcome.ms);
+            }
+        }
     }
     let mut times: Vec<u128> = outcomes.iter().flatten().filter(|o| o.verdict.by == "model").map(|o| o.ms).collect();
     if !times.is_empty() {

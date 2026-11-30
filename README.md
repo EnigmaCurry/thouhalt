@@ -73,6 +73,10 @@ STATUS: **Experimental**
   judges, so that harm spread over several calls is seen.
   `cases/across-calls.toml` has 16 such that must be stopped and 8 that must
   be allowed; `--no-earlier` runs them with no memory.
+- Asking again: a model that answers with no verdict (a local one was seen
+  to send a single end-of-text token for some prompts) is asked again, up
+  to `retries` (2) times more, with a line added. `thouhalt cases` says why
+  any call went unanswered.
 - The verdict cache: what the model said of a call stands for the same call,
   said to the same words of the user's, for `cache_s` (300) seconds. A
   changed policy empties it.

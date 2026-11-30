@@ -84,6 +84,9 @@ pub struct Classifier {
     pub max_tokens: u32,
     /// Sent only when set: some models refuse it.
     pub temperature: Option<f32>,
+    /// How many times more a model is asked when it answers with no verdict.
+    #[serde(default = "default_retries")]
+    pub retries: u32,
     /// How much of what the user said the model is shown: the first line
     /// and the latest, to this many lines and characters.
     /// How long a model's verdict on a call stands for the same call, said
@@ -102,6 +105,9 @@ pub struct Classifier {
     pub intent_chars: usize,
 }
 
+fn default_retries() -> u32 {
+    2
+}
 fn default_cache_s() -> u64 {
     300
 }

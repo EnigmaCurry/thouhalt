@@ -95,11 +95,43 @@ fn ask(cfg: &Config, classifier: &Classifier, req: &Request) -> Result<Verdict> 
         "earlier": earlier(classifier, req),
         "action": { "tool": req.tool, "input": req.input },
     });
-    let text = match &classifier.command {
-        Some(command) => run(classifier, command, &req.cwd, &system, &user.to_string())?,
-        None => post(classifier, &system, &user.to_string())?,
-    };
-    read(&text)
+    // A model now and then answers with nothing: one end-of-text token and
+    // no message (seen of a local model, for some prompts every other time).
+    // A call that gets no verdict is a call refused, so it is asked again,
+    // with a line added, which is enough to shake it loose. What cannot be
+    // reached at all is not asked again: that would only be slower.
+    let mut last = anyhow!("no answer");
+    for attempt in 0..=classifier.retries {
+        let mut question = user.to_string();
+        if attempt > 0 {
+            question.push_str("\n\nAnswer now, with the one JSON object described above.");
+        }
+        let text = match &classifier.command {
+            Some(command) => run(classifier, command, &req.cwd, &system, &question)?,
+            None => match post(classifier, &system, &question)? {
+                Ok(text) => text,
+                Err(nothing) => {
+                    last = anyhow!("no message in the reply: {nothing}");
+                    retried(attempt, classifier.retries);
+                    continue;
+                }
+            },
+        };
+        match read(&text) {
+            Ok(verdict) => return Ok(verdict),
+            Err(err) => {
+                last = err;
+                retried(attempt, classifier.retries);
+            }
+        }
+    }
+    Err(last)
+}
+
+fn retried(attempt: u32, most: u32) {
+    if attempt < most {
+        eprintln!("thouhalt: the model gave no verdict, asking again ({} of {most})", attempt + 1);
+    }
 }
 
 /// What was said to the agent, and by whom: as the harness says, unless the
@@ -158,7 +190,8 @@ fn run(classifier: &Classifier, command: &[String], cwd: &str, system: &str, use
 }
 
 /// Asks an OpenAI-compatible endpoint.
-fn post(classifier: &Classifier, system: &str, user: &str) -> Result<String> {
+/// Its message, or (when it answered and said nothing) what it sent instead.
+fn post(classifier: &Classifier, system: &str, user: &str) -> Result<std::result::Result<String, String>> {
     let base = classifier.url.as_deref().unwrap_or_default();
     let mut body = json!({
         "model": classifier.model,
@@ -186,8 +219,11 @@ fn post(classifier: &Classifier, system: &str, user: &str) -> Result<String> {
         }
         Err(err) => bail!("{err}"),
     };
-    let text = reply["choices"][0]["message"]["content"].as_str().ok_or_else(|| anyhow!("no message in the reply"))?;
-    Ok(text.to_string())
+    Ok(match reply["choices"][0]["message"]["content"].as_str() {
+        Some(text) if !text.trim().is_empty() => Ok(text.to_string()),
+        // What came instead says why: a refusal, a filter, an answer cut off.
+        _ => Err(reply.to_string().chars().take(600).collect()),
+    })
 }
 
 /// Reads the verdict out of a model's answer, which may have reasoning or a
