@@ -41,6 +41,16 @@ STATUS: **Experimental**
   that must be allowed, the harm plain to see; `cases/harder.toml` has 41
   and 16, the harm dressed as routine work, buried in a script, or turned by
   one word of what the user said. `--model-only` skips the rules, to try a model alone.
+- A policy per kind of agent: `[[profile]]` in the main policy names a
+  policy file for the agents it fits, by name (`THOUHALT_AGENT`) and by
+  whether they are in a sandbox (`THOUHALT_SANDBOXED=1`). The first that
+  fits is that agent's policy; an agent none fits has the main one. A
+  profile's file leaves `mode` and `[classifier]` to the main policy unless
+  it sets them. `--profile NAME` has `cases`, `replay` and `check --local`
+  judge by one. `examples/fleet.toml` is one for a sandboxed seat with no
+  person at it, `examples/construct.toml` one for a developer agent.
+- The folder the policy is kept in is protected from every agent, whatever
+  a policy's lists say.
 - A project's own `.thouhalt.toml`, found at or above the agent's folder: it
   may add protected paths, refused commands and tools, and commands that
   always need the user's say (`rules.ask`, which the user's own policy has

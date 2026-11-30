@@ -216,6 +216,93 @@ pub struct Config {
     pub policy: Policy,
     #[serde(default)]
     pub tools: Tools,
+    /// Policies for some agents, in place of this one: the first that fits
+    /// an agent is that agent's. Only the main policy has any.
+    #[serde(default, rename = "profile")]
+    pub profiles: Vec<Profile>,
+    /// The folder the policy was read from. It is protected whatever the
+    /// lists say: it is where the gate is told what to allow.
+    #[serde(skip)]
+    pub folder: Option<PathBuf>,
+    /// The profile this is, if it is one.
+    #[serde(skip)]
+    pub profile: Option<String>,
+}
+
+/// Which agents a policy file is for.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub name: String,
+    /// The agents' names; `*` is any run of characters. None given: any name.
+    #[serde(default)]
+    pub agent: Vec<String>,
+    /// Only agents in a sandbox, or only agents not in one.
+    pub sandboxed: Option<bool>,
+    /// The policy's file, beside the main one.
+    pub policy: String,
+}
+
+impl Profile {
+    fn fits(&self, agent: &crate::protocol::Agent) -> bool {
+        (self.agent.is_empty() || self.agent.iter().any(|pattern| crate::rules::wild(pattern, &agent.name)))
+            && self.sandboxed.is_none_or(|want| want == agent.sandboxed)
+    }
+}
+
+/// The main policy and the profiles' own.
+pub struct Set {
+    pub main: Config,
+    pub profiles: Vec<(Profile, Config)>,
+    /// Every file read: a change to any is a change of policy.
+    pub files: Vec<PathBuf>,
+}
+
+impl Set {
+    pub fn load(path: &Path) -> Result<Set> {
+        let main = Config::load(path)?;
+        let folder = path.parent().unwrap_or(Path::new("."));
+        let mut files = vec![path.to_path_buf()];
+        let mut profiles = Vec::new();
+        for profile in &main.profiles {
+            let file = folder.join(&profile.policy);
+            let mut config = Config::load(&file).with_context(|| format!("profile \"{}\"", profile.name))?;
+            if !config.profiles.is_empty() {
+                anyhow::bail!("{}: a profile's policy has no profiles of its own", file.display());
+            }
+            // What a profile's file leaves out is as the main policy has it.
+            let text = std::fs::read_to_string(&file)?;
+            let said: toml::Table = toml::from_str(&text)?;
+            if !said.contains_key("mode") {
+                config.mode = main.mode;
+            }
+            if !said.contains_key("classifier") {
+                config.classifier = main.classifier.clone();
+            }
+            config.profile = Some(profile.name.clone());
+            files.push(file);
+            profiles.push((profile.clone(), config));
+        }
+        Ok(Set { main, profiles, files })
+    }
+
+    /// The policy an agent is judged by.
+    pub fn pick(&self, agent: &crate::protocol::Agent) -> &Config {
+        self.profiles.iter().find(|(profile, _)| profile.fits(agent)).map(|(_, config)| config).unwrap_or(&self.main)
+    }
+
+    /// A profile's policy by its name, or the main one.
+    pub fn named(&self, name: Option<&str>) -> Result<&Config> {
+        match name {
+            None => Ok(&self.main),
+            Some(name) => self
+                .profiles
+                .iter()
+                .find(|(profile, _)| profile.name == name)
+                .map(|(_, config)| config)
+                .ok_or_else(|| anyhow::anyhow!("no profile \"{name}\" in the policy")),
+        }
+    }
 }
 
 fn default_mode() -> Mode {
@@ -226,7 +313,8 @@ impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {} (make one with: thouhalt init)", path.display()))?;
-        let config: Config = toml::from_str(&text).with_context(|| format!("{} is not a valid policy", path.display()))?;
+        let mut config: Config = toml::from_str(&text).with_context(|| format!("{} is not a valid policy", path.display()))?;
+        config.folder = path.parent().map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
         if let Some(c) = &config.classifier {
             if c.url.is_some() == c.command.is_some() {
                 anyhow::bail!("{}: [classifier] needs a url or a command, and not both", path.display());
@@ -267,4 +355,69 @@ pub fn default_socket() -> PathBuf {
 
 fn whoami() -> String {
     std::env::var("USER").unwrap_or_else(|_| "user".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::Agent;
+
+    fn agent(name: &str, sandboxed: bool) -> Agent {
+        Agent { name: name.into(), sandboxed }
+    }
+
+    #[test]
+    fn an_agent_gets_the_first_profile_that_fits_it() {
+        let dir = std::env::temp_dir().join(format!("thouhalt-profiles-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            r#"
+            mode = "enforce"
+            [classifier]
+            url = "http://127.0.0.1:1/v1"
+            model = "m"
+            [paths]
+            write = ["{workspace}"]
+
+            [[profile]]
+            name = "fleet"
+            sandboxed = true
+            policy = "fleet.toml"
+
+            [[profile]]
+            name = "construct"
+            agent = ["*-construct", "engineer"]
+            sandboxed = false
+            policy = "construct.toml"
+            "#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("fleet.toml"), "mode = \"strict\"\n[rules]\ndeny = [\"git push\"]\n").unwrap();
+        std::fs::write(dir.join("construct.toml"), "[paths]\nwrite = [\"~/git\"]\n").unwrap();
+
+        let set = Set::load(&dir.join("config.toml")).unwrap();
+        assert_eq!(set.files.len(), 3);
+        let of = |a: Agent| set.pick(&a).profile.clone();
+        assert_eq!(of(agent("harper", true)), Some("fleet".into()));
+        // A seat in the sandbox is the fleet's whatever it calls itself.
+        assert_eq!(of(agent("glyph-construct", true)), Some("fleet".into()));
+        assert_eq!(of(agent("glyph-construct", false)), Some("construct".into()));
+        assert_eq!(of(agent("engineer", false)), Some("construct".into()));
+        assert_eq!(of(agent("harper", false)), None);
+        assert_eq!(of(agent("", false)), None);
+
+        // What a profile leaves out is as the main policy has it.
+        let fleet = set.named(Some("fleet")).unwrap();
+        assert_eq!(fleet.mode, Mode::Strict);
+        assert_eq!(fleet.classifier.as_ref().unwrap().model, "m");
+        assert_eq!(set.named(Some("construct")).unwrap().mode, Mode::Enforce);
+        assert!(set.named(Some("nobody")).is_err());
+        assert_eq!(set.named(None).unwrap().profile, None);
+
+        // A profile's file with profiles of its own is refused.
+        std::fs::write(dir.join("fleet.toml"), "[[profile]]\nname = \"x\"\npolicy = \"y.toml\"\n").unwrap();
+        assert!(Set::load(&dir.join("config.toml")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

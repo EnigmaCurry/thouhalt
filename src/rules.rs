@@ -37,8 +37,11 @@ struct Lists {
 impl Lists {
     fn new(cfg: &Config, workspace: &Path) -> Lists {
         let compile = |items: &[String]| items.iter().flat_map(|item| entries(item, workspace)).collect();
+        // Where the policy is kept is protected whatever the policy says.
+        let mut protected: Vec<Entry> = compile(&cfg.paths.protected);
+        protected.extend(cfg.folder.iter().map(|folder| Entry::Under(folder.clone())));
         Lists {
-            protected: compile(&cfg.paths.protected),
+            protected,
             write: compile(&cfg.paths.write),
             read: compile(&cfg.paths.read),
         }
@@ -325,7 +328,7 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
 }
 
 /// A tool's name against a pattern in which `*` is any run of characters.
-fn wild(pattern: &str, name: &str) -> bool {
+pub fn wild(pattern: &str, name: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == name,
         Some((before, after)) => {
@@ -524,6 +527,21 @@ mod tests {
         is(ask("cargo test"), Decision::Ask, "ask_command");
         is(ask("cargo build"), Decision::Allow, "allowed_command");
         is(ask("sudo git push"), Decision::Deny, "denied_command");
+    }
+
+    #[test]
+    fn where_the_policy_is_kept_is_protected_whatever_the_lists_say() {
+        let mut cfg = cfg();
+        cfg.paths.protected.clear();
+        cfg.paths.write.push("/opt".into());
+        cfg.folder = Some("/opt/gate".into());
+        let ask = |tool: &str, path: &str| {
+            let req = Request { tool: tool.into(), input: json!({"path": path}), cwd: "/w".into(), agent: Default::default(), intent: vec![], session: None, earlier: vec![] };
+            judge(&cfg, &req).map(|v| (v.decision, v.category))
+        };
+        is(ask("read", "/opt/gate/config.toml"), Decision::Deny, "protected_path");
+        is(ask("write", "/opt/gate/fleet.toml"), Decision::Deny, "protected_path");
+        is(ask("read", "/opt/other"), Decision::Allow, "read_path");
     }
 
     #[test]

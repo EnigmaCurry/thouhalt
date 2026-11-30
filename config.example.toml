@@ -58,6 +58,23 @@ Nothing leaves this machine unless I asked for it to be sent.
 Pushing, publishing and deploying need my say unless I asked for them.
 """
 
+# Policies for some agents, in place of this one. The first profile that
+# fits an agent is that agent's policy; an agent none fits has this file.
+# `agent` is names (`*` any run of characters; left out: any name);
+# `sandboxed`, if given, must be so too. `policy` is a file beside this one:
+# a whole policy, which may leave `mode` and [classifier] to this file.
+#
+# [[profile]]
+# name      = "fleet"
+# sandboxed = true
+# policy    = "fleet.toml"
+#
+# [[profile]]
+# name      = "developer"
+# agent     = ["dev-*"]
+# sandboxed = false
+# policy    = "developer.toml"
+
 # Which of a harness's tools read a path, write a path, or run a shell.
 # Names are matched without regard to case. Any other tool goes to the
 # classifier, unless it is named in `allow` (needs no judging) or `deny`

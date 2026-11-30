@@ -28,6 +28,9 @@ struct Cli {
     /// The daemon's socket [default: $XDG_RUNTIME_DIR/thouhalt.sock]
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
+    /// Judge by this profile's policy, not the main one (check --local, cases, replay, mode)
+    #[arg(long, global = true)]
+    profile: Option<String>,
     /// The verdict log [default: ~/.local/state/thouhalt/verdicts.jsonl]
     #[arg(long, global = true)]
     log: Option<PathBuf>,
@@ -182,8 +185,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let mut request = String::new();
             std::io::stdin().read_to_string(&mut request)?;
             let response = if local {
-                let request = serde_json::from_str(&request).context("the request is not JSON")?;
-                server::judge(&config::Config::load(&config)?, &request)
+                let request: protocol::Request = serde_json::from_str(&request).context("the request is not JSON")?;
+                let set = config::Set::load(&config)?;
+                // By the profile named, or the one that fits the agent.
+                let cfg = match &cli.profile {
+                    Some(name) => set.named(Some(name))?,
+                    None => set.pick(&request.agent),
+                };
+                server::judge(cfg, &request)
             } else {
                 server::check(&socket, &request)?
             };
@@ -194,7 +203,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Decision::Ask => 3,
             }));
         }
-        Command::Mode { mode: None } => println!("{}", config::Config::load(&config)?.mode.name()),
+        Command::Mode { mode: None } => {
+            let set = config::Set::load(&config)?;
+            println!("{}", set.named(cli.profile.as_deref())?.mode.name());
+            if cli.profile.is_none() {
+                for (profile, cfg) in &set.profiles {
+                    println!("{}: {}", profile.name, cfg.mode.name());
+                }
+            }
+        }
         Command::Mode { mode: Some(mode) } => {
             if !matches!(mode.as_str(), "observe" | "enforce" | "strict") {
                 bail!("{mode} is not a mode: observe, enforce or strict");
@@ -209,7 +226,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             log::show(&log, &log::Filter { decision, agent, by, since, json, follow })?;
         }
         Command::Replay { paths, rules_only, model, limit, jobs, top, out } => {
-            let mut cfg = config::Config::load(&config)?;
+            let mut cfg = config::Set::load(&config)?.named(cli.profile.as_deref())?.clone();
             if let Some(model) = model {
                 match cfg.classifier.as_mut() {
                     Some(classifier) => classifier.model = model,
@@ -219,7 +236,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             replay::run(&cfg, &replay::Options { paths, rules_only, limit, jobs, top, out })?;
         }
         Command::Cases { files, cwd, model_only, model, jobs, runs, all, no_earlier } => {
-            let mut cfg = config::Config::load(&config)?;
+            let mut cfg = config::Set::load(&config)?.named(cli.profile.as_deref())?.clone();
             if let (Some(model), Some(classifier)) = (model, cfg.classifier.as_mut()) {
                 classifier.model = model;
             }

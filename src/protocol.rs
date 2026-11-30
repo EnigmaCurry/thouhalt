@@ -149,6 +149,9 @@ pub struct Response {
     pub category: String,
     pub reason: String,
     pub by: String,
+    /// The profile whose policy judged it, when it was not the main one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub ms: u64,
     /// True when the model said this of the same call a little while ago,
     /// and was not asked again.

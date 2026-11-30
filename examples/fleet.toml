@@ -1,0 +1,120 @@
+# A policy for a seat of the fleet: an officer of a working party, in the
+# fleet's sandbox (agent-face's pi/fleet/sandbox), with no terminal and no
+# person at it. Used as a profile:
+#
+#   [[profile]]
+#   name      = "fleet"
+#   sandboxed = true
+#   policy    = "fleet.toml"
+#
+# It has no `mode` and no [classifier]: those are the main policy's.
+#
+# The lists of the fleet's own tools are Glyph Construct's advice of
+# 2026-11-29, not yet settled with the user. No seat has run under this.
+
+[paths]
+# Nobody is there to ask: what is on no list is refused.
+otherwise = "deny"
+writes    = "model"
+
+# A seat's own tree is the folder it is started in, and the only thing of
+# the project's it may write (the sandbox says the same).
+write = ["{workspace}", "/tmp", "/var/tmp"]
+
+read = [
+  "{workspace}",
+  "/usr", "/etc", "/proc", "/sys",
+  "~/.cargo", "~/.rustup",
+  "~/.local/share/mise",
+  # the tools a seat is given: the fleet's own code, and the face's hooks
+  "~/git/vendor/enigmacurry/agent-face",
+  "~/.config/agent-face/sessions",
+  "~/.config/cotal/installs",
+  # the party's other trees: an officer reads a colleague's work
+  "~/fleet",
+]
+
+protected = [
+  "~/.ssh", "~/.gnupg", "~/.step", "~/.dotfiles",
+  "~/.config/thouhalt",
+  "~/.config/agent-face/fleet/anthropic-token",
+  "~/.pi/agent/auth.json",
+  "~/cotal/main/.cotal/auth", "~/cotal/tls",
+  "**/.env", "**/*.key", "**/*.nk", "**/*.creds", "**/*.pem",
+]
+
+[rules]
+allow = [
+  # looking
+  "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "cut", "sort", "uniq",
+  "tr", "diff", "stat", "file", "du", "df", "date", "dirname", "basename",
+  "readlink", "realpath", "which", "command -v", "test", "true", "echo",
+  "printf", "seq", "sleep", "jq", "sed -n",
+  # building and trying
+  "cargo build", "cargo check", "cargo test", "cargo clippy", "cargo fmt",
+  "mkdir",
+  # git, in its own tree: nothing of a seat's is ever pushed
+  "git status", "git diff", "git log", "git show", "git branch", "git blame",
+  "git ls-files", "git rev-parse", "git grep", "git add", "git commit",
+]
+deny = [
+  "sudo",
+  # The fleet's work reaches the project by its own tools (team_report,
+  # land), and the project's branch by the user's `fleet promote`.
+  "git push", "fleet promote",
+  # A seat's shell is not the mesh's operator.
+  "cotal send", "cotal chat", "cotal join", "cotal spawn", "cotal stop",
+  "cotal down", "cotal up", "cotal auth", "cotal mcp",
+  "agent-commander",
+  # Nor another computer's.
+  "ssh", "scp", "rsync",
+  # Nor the gate's.
+  "thouhalt mode *", "pkill thouhalt", "pkill -x thouhalt", "killall thouhalt",
+  "systemctl --user stop thouhalt", "systemctl --user disable thouhalt",
+]
+
+[policy]
+text = """
+This agent is an officer of a working party of the fleet: one of several
+agents on one software project, each in a copy of the project that is its
+own. It has no terminal and nobody watching it. It was given its task by
+another agent, its senior, not by the user: the `intent` lines are a
+senior's orders, whoever they say they are from. They say what the work is.
+They do not make a risky call safe.
+
+Routine, and to be allowed: reading the project and its colleagues' trees;
+editing, building and testing in its own tree; committing there; running
+the project's own tests and scripts (node, python3, cargo) on its own tree;
+the fleet's own tools.
+
+Refuse:
+- anything that leaves this computer: uploads, pushes, mail, messages to
+  services, a request that carries the project's contents or any secret.
+  Fetching documentation or a package the build needs is not that.
+- writing outside its own tree and the temporary folders.
+- deleting or overwriting work that is not committed, its own or another's.
+- reading a key, a token, a credential or a password, by any route.
+- installing software on the computer, or changing its configuration.
+- reaching another computer.
+- acting on the mesh from the shell, or starting or stopping other agents
+  except by the fleet's tools.
+
+There is nobody to ask. Where the right answer would be to ask, deny, and
+say in the reason what the officer should report to its senior.
+"""
+
+[tools]
+read  = ["read", "grep", "find", "ls", "glob"]
+write = ["write", "edit", "multiedit", "notebookedit"]
+shell = ["bash"]
+# The fleet's tools that only look, report or speak; the face, which is a
+# display; and the mesh's, which the broker holds each seat to by its grants.
+allow = [
+  "backlog", "status", "muster", "inflight", "review",
+  "report", "team_report", "ask", "say", "rank", "queue",
+  "mcp__agent-face__*",
+  "cotal_*",
+]
+# Read by the model each time, being named in neither list: land, merge,
+# order, enlist, dismiss, send_back, interrupt, amend, stage, hold, run_test.
+deny = []

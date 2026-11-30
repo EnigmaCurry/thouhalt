@@ -1,7 +1,7 @@
 //! The daemon: judges each call that comes down the socket and writes the
 //! verdict to the log.
 
-use crate::config::{Config, Mode};
+use crate::config::{Config, Mode, Set};
 use crate::protocol::{shorten, Decision, Earlier, Request, Response, Verdict};
 use crate::{classifier, project, rules};
 use anyhow::{bail, Context, Result};
@@ -18,7 +18,7 @@ use std::time::{Instant, SystemTime};
 /// The policy, read again whenever its file changes.
 pub struct Policy {
     path: PathBuf,
-    loaded: Mutex<(Option<SystemTime>, Arc<Config>)>,
+    loaded: Mutex<(Vec<Option<SystemTime>>, Arc<Set>)>,
     /// What the model said of a call, kept a while: an agent repeats itself.
     cache: Mutex<HashMap<u64, (Instant, Verdict)>>,
     /// What each session did lately: a call is judged by what came before.
@@ -27,38 +27,41 @@ pub struct Policy {
 
 impl Policy {
     pub fn open(path: &Path) -> Result<Policy> {
-        let config = Config::load(path)?;
+        let set = Set::load(path)?;
         Ok(Policy {
             path: path.to_path_buf(),
-            loaded: Mutex::new((modified(path), Arc::new(config))),
+            loaded: Mutex::new((stamps(&set.files), Arc::new(set))),
             cache: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
         })
     }
 
-    pub fn current(&self) -> Arc<Config> {
+    pub fn current(&self) -> Arc<Set> {
         let mut loaded = self.loaded.lock().unwrap();
-        let now = modified(&self.path);
+        let now = stamps(&loaded.1.files);
         if now != loaded.0 {
-            loaded.0 = now;
-            match Config::load(&self.path) {
-                Ok(config) => {
-                    eprintln!("thouhalt: policy read again (mode {})", config.mode.name());
-                    loaded.1 = Arc::new(config);
+            match Set::load(&self.path) {
+                Ok(set) => {
+                    eprintln!("thouhalt: policy read again (mode {}, {} profiles)", set.main.mode.name(), set.profiles.len());
+                    loaded.0 = stamps(&set.files);
+                    loaded.1 = Arc::new(set);
                     // A verdict made under the old policy is not this one's.
                     self.cache.lock().unwrap().clear();
                 }
                 // A policy that will not parse must not open the gate: the
                 // last good one stays.
-                Err(err) => eprintln!("thouhalt: keeping the last good policy: {err:#}"),
+                Err(err) => {
+                    loaded.0 = now;
+                    eprintln!("thouhalt: keeping the last good policy: {err:#}");
+                }
             }
         }
         loaded.1.clone()
     }
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).and_then(|m| m.modified()).ok()
+fn stamps(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
+    files.iter().map(|file| fs::metadata(file).and_then(|m| m.modified()).ok()).collect()
 }
 
 impl Policy {
@@ -66,13 +69,15 @@ impl Policy {
     /// knowing what the session did before, and with the model's earlier
     /// word on the same call standing for a while.
     pub fn judge(&self, req: &Request) -> Response {
-        let base = self.current();
+        let set = self.current();
+        // The agent's own policy, if a profile fits it.
+        let base = set.pick(&req.agent);
         let started = Instant::now();
-        let tightened = match project::tighten(&base, Path::new(&req.cwd)) {
+        let tightened = match project::tighten(base, Path::new(&req.cwd)) {
             Ok(tightened) => tightened,
-            Err(err) => return respond(&base, unreadable(err), started),
+            Err(err) => return respond(base, unreadable(err), started),
         };
-        let cfg: &Config = tightened.as_ref().unwrap_or(&base);
+        let cfg: &Config = tightened.as_ref().unwrap_or(base);
         let (calls, chars, life) = match &cfg.classifier {
             Some(c) => (c.recent_calls, c.recent_chars, c.cache_s),
             None => (0, 0, 0),
@@ -120,7 +125,7 @@ fn same(cfg: &Config, req: &Request) -> u64 {
         None => (0, 0, 0),
     };
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (&req.tool, req.input.to_string(), &req.cwd, req.agent.sandboxed).hash(&mut hasher);
+    (&req.tool, req.input.to_string(), &req.cwd, req.agent.sandboxed, &cfg.profile).hash(&mut hasher);
     project::stamp(Path::new(&req.cwd)).hash(&mut hasher);
     for line in crate::protocol::window(&req.intent, lines, chars) {
         (line.by, line.text).hash(&mut hasher);
@@ -192,6 +197,7 @@ pub fn respond(cfg: &Config, verdict: Verdict, started: Instant) -> Response {
         category: verdict.category,
         reason: verdict.reason,
         by: verdict.by.into(),
+        profile: cfg.profile.clone(),
         ms: started.elapsed().as_millis() as u64,
         cached: false,
     }
@@ -239,12 +245,14 @@ pub fn serve(config: &Path, socket: &Path, log: &Path) -> Result<()> {
     let listener = UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
 
-    let cfg = policy.current();
+    let set = policy.current();
+    let cfg = &set.main;
     eprintln!(
-        "thouhalt: serving {} (mode {}, classifier {})",
+        "thouhalt: serving {} (mode {}, classifier {}, profiles: {})",
         socket.display(),
         cfg.mode.name(),
         cfg.classifier.as_ref().map(|c| if c.model.is_empty() { "a command" } else { c.model.as_str() }).unwrap_or("none"),
+        if set.profiles.is_empty() { "none".to_string() } else { set.profiles.iter().map(|(p, _)| p.name.as_str()).collect::<Vec<_>>().join(", ") },
     );
 
     for stream in listener.incoming() {

@@ -261,7 +261,7 @@ mod tests {
     use super::*;
 
     fn response(effect: Decision) -> Response {
-        Response { decision: effect, effect, mode: "enforce".into(), category: "c".into(), reason: "because".into(), by: "model".into(), ms: 1, cached: false }
+        Response { decision: effect, effect, mode: "enforce".into(), category: "c".into(), reason: "because".into(), by: "model".into(), profile: None, ms: 1, cached: false }
     }
 
     #[test]

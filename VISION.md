@@ -298,6 +298,29 @@ thouhalt log --decision deny --since 1d
 thouhalt log --agent worker-2 -f
 ```
 
+## A policy for each kind of agent
+
+A developer agent at your terminal and a worker in a sandbox with nobody
+watching should not be judged alike. The main policy names others:
+
+```toml
+[[profile]]
+name      = "fleet"
+sandboxed = true                 # anything in a sandbox, whatever its name
+policy    = "fleet.toml"
+
+[[profile]]
+name      = "developer"
+agent     = ["dev-*"]
+sandboxed = false
+policy    = "developer.toml"
+```
+
+The first profile that fits an agent is its policy; an agent none fits has
+the main one. Who an agent is, is what its launcher says of it
+(`THOUHALT_AGENT`, `THOUHALT_SANDBOXED`), not what the agent says: it cannot
+change the environment of the program that runs it.
+
 ## What it is not
 
 thouhalt is a gate, not a wall. A shell command can run a script written two
