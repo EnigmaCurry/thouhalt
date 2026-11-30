@@ -1,6 +1,7 @@
 mod cases;
 mod classifier;
 mod config;
+mod hook;
 mod log;
 mod project;
 mod protocol;
@@ -128,8 +129,23 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         top: usize,
     },
-    /// Put thouhalt's extension where a harness loads it: pi
-    Install { harness: String },
+    /// Put thouhalt where a harness loads it: pi (its extension) or claude (its hooks)
+    Install {
+        harness: String,
+        /// claude: the settings file to put the hooks in [default: ~/.claude/settings.json]
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// claude: an allowed call also skips Claude Code's own permission prompt
+        #[arg(long)]
+        approve: bool,
+    },
+    /// The gate as a harness's own hook: claude (the event as JSON on stdin)
+    Hook {
+        harness: String,
+        /// An allowed call also skips Claude Code's own permission prompt
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 const PI_EXTENSION: &str = include_str!("../integrations/pi/thouhalt.ts");
@@ -212,7 +228,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             return Ok(ExitCode::from(if passed { 0 } else { 1 }));
         }
         Command::Compare { a, b, top } => replay::compare(&a, &b, top)?,
-        Command::Install { harness } => match harness.as_str() {
+        Command::Hook { harness, approve } => match harness.as_str() {
+            "claude" => return Ok(hook::claude(&socket, approve)),
+            other => bail!("no hook for {other}: claude"),
+        },
+        Command::Install { harness, settings, approve } => match harness.as_str() {
             "pi" => {
                 let dir = config::home().join(".pi/agent/extensions");
                 std::fs::create_dir_all(&dir)?;
@@ -220,7 +240,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 std::fs::write(&to, PI_EXTENSION)?;
                 println!("wrote {}: every pi session now asks thouhalt before each tool call", to.display());
             }
-            other => bail!("no integration for {other} yet: pi"),
+            "claude" => {
+                let settings = settings.unwrap_or_else(|| config::home().join(".claude/settings.json"));
+                // Claude Code lets a call through when its hook cannot be
+                // started: name the program by its whole path.
+                let program = std::env::var_os("PATH")
+                    .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("thouhalt")).find(|p| p.is_file()))
+                    .or_else(|| std::env::current_exe().ok())
+                    .context("cannot tell where thouhalt is")?;
+                let command = format!("{} hook claude{}", program.display(), if approve { " --approve" } else { "" });
+                if hook::install(&settings, &command)? {
+                    println!("wrote {}: Claude Code sessions that read it now ask thouhalt before each tool call", settings.display());
+                } else {
+                    println!("{} already has thouhalt's hooks", settings.display());
+                }
+            }
+            other => bail!("no integration for {other}: pi, claude"),
         },
     }
     Ok(ExitCode::SUCCESS)

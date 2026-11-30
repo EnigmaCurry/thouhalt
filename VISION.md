@@ -56,7 +56,7 @@ thouhalt install pi    # links the extension into ~/.pi/agent/extensions/
 **Claude Code**
 
 ```bash
-thouhalt install claude    # adds a PreToolUse hook to ~/.claude/settings.json
+thouhalt install claude    # adds its hooks to ~/.claude/settings.json (--settings FILE for another)
 ```
 
 **Anything else**

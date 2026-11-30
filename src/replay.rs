@@ -226,7 +226,7 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
 }
 
 /// The text of a message: a string, or its text parts.
-fn text(content: &Value) -> Option<String> {
+pub fn text(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts
@@ -243,7 +243,7 @@ fn text(content: &Value) -> Option<String> {
 
 /// Whether a person typed it: a harness's own notes to the model are wrapped
 /// in tags (`<system-reminder>`, `<command-name>`, `<task-notification>`).
-fn typed(text: &str) -> bool {
+pub fn typed(text: &str) -> bool {
     !text.starts_with('<')
 }
 

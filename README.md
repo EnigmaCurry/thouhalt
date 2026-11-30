@@ -19,6 +19,14 @@ A second opinion on every tool call your coding agent makes, before it runs.
   sign-in). It is shown the user's messages, the call and the policy.
 - The modes `observe`, `enforce` and `strict`; the policy is read again when
   its file changes.
+- The Claude Code hook (`thouhalt hook claude`, put in a settings file by
+  `thouhalt install claude [--settings FILE]`): judges each tool call
+  (PreToolUse) and takes the user's words as they are said
+  (UserPromptSubmit). A refusal and a question are passed on; an allowed
+  call is left to Claude Code's own permission rules (`--approve` has it
+  skip their prompt). With no daemon the call is refused, and the entry is
+  written with `onFailure: "block"`, without which Claude Code runs a call
+  whose hook is missing or slow. Three refusals in a row end the turn.
 - Tools by name: `[tools] allow` and `deny`, for the tools (MCP's, say) that
   neither read a path nor run a shell.
 - `thouhalt init`, `check`, `mode`, `log`, `install pi`.
@@ -55,7 +63,6 @@ A second opinion on every tool call your coding agent makes, before it runs.
 
 ## Not built yet
 
-- The Claude Code hook.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
   only what the user typed.
 
