@@ -37,16 +37,68 @@ bash   sudo make install                     deny   rule: `sudo` is a denied com
 
 ## Install
 
+It is built from source, with [Rust](https://rustup.rs/):
+
 ```bash
 git clone git@github.com:EnigmaCurry/thouhalt.git && cd thouhalt
-cargo install --path .
-thouhalt init               # writes ~/.config/thouhalt/config.toml, in observe mode
-thouhalt serve              # or, to keep it running:
-thouhalt install service && systemctl --user enable --now thouhalt
 ```
 
-That is the gate and its rules. It also needs a model to read what the rules
-cannot settle, and that you supply:
+Then one of two ways: to try it or work on it, or to leave it running.
+
+### To try it, or to work on it
+
+Run it from the checkout, with a policy, socket and log of its own, so it
+touches nothing of a gate you already rely on:
+
+```bash
+cargo build --release
+T=./target/release/thouhalt
+DEV="--config ./dev.toml --socket $XDG_RUNTIME_DIR/thouhalt-dev.sock --log ./dev-verdicts.jsonl"
+
+$T $DEV init                 # writes ./dev.toml, in observe mode
+$T $DEV serve                # in one terminal; ctrl-c stops it
+
+$T $DEV log -f               # in another: verdicts as they are made
+echo '{"tool":"bash","input":{"command":"sudo ls"},"cwd":"'$PWD'"}' | $T $DEV check
+```
+
+Gate one agent session with it, and no other:
+
+```bash
+THOUHALT_SOCKET=$XDG_RUNTIME_DIR/thouhalt-dev.sock pi -e integrations/pi/thouhalt.ts
+```
+
+`cargo test` runs the unit tests. After a change, build again and restart
+`serve`; a change to the policy file needs neither, it is read again as soon
+as it is saved.
+
+### To leave it running
+
+Install the program, write a policy, and have systemd keep the daemon up:
+
+```bash
+cargo install --path .       # puts thouhalt in ~/.cargo/bin
+thouhalt init                # writes ~/.config/thouhalt/config.toml, in observe mode
+thouhalt install service     # writes ~/.config/systemd/user/thouhalt.service
+systemctl --user enable --now thouhalt
+```
+
+```bash
+systemctl --user status thouhalt
+journalctl --user -u thouhalt -f      # what it read, and when it had to ask a model twice
+thouhalt log -f                       # the verdicts
+```
+
+It listens on `$XDG_RUNTIME_DIR/thouhalt.sock`, which is where every
+integration looks by default. To upgrade, pull, `cargo install --path .`
+again, and `systemctl --user restart thouhalt`.
+
+While the daemon is down, every gated agent is refused every tool call: that
+is the gate failing closed, and the reason to run it as a service before
+installing it into a harness for good.
+
+Either way, that is the gate and its rules. It also needs a model to read
+what the rules cannot settle, and that you supply:
 
 ## Bring your own model
 
