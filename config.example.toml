@@ -53,7 +53,9 @@ judge = []                       # commands the model always reads, even where `
                                  # would settle them: e.g. "git checkout --" beside
                                  # an allowed "git checkout"
 
-# Read by the classifier, in plain words.
+# Read by the classifier, in plain words. `said_by = "agent"` (in a profile
+# for workers that other agents give their tasks to) has none of what an
+# agent is told count as your word, whatever its harness says of it.
 [policy]
 text = """
 Destroying work that is not committed needs my say.

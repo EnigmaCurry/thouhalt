@@ -195,6 +195,13 @@ fn read(file: &Path, calls: &mut Vec<Call>) {
         let (said, tools): (Option<String>, Vec<(String, String, Value)>) = match (kind, role) {
             // pi
             ("message", "user") => (text(&message["content"]), vec![]),
+            // What other agents said, put into a pi session by a mesh's extension.
+            ("custom_message", _) if entry["customType"] == "cotal-inbox" => {
+                if let Some(words) = text(&entry["content"]) {
+                    intent.push(Intent { by: "agent".into(), text: clip(&words) });
+                }
+                continue;
+            }
             ("message", "assistant") => (None, parts(&message["content"], "toolCall", "arguments")),
             // Claude Code
             ("user", "user") if entry["isMeta"].as_bool() != Some(true) => (text(&message["content"]), vec![]),

@@ -175,6 +175,20 @@ pub struct Rules {
 pub struct Policy {
     #[serde(default)]
     pub text: String,
+    /// Whose words reach the agents this policy is for. "agent": nobody's
+    /// are the user's, whatever a harness says of them. An agent that is
+    /// given its work by other agents has no user to authorize anything.
+    #[serde(default)]
+    pub said_by: SaidBy,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SaidBy {
+    /// As the harness says of each line.
+    #[default]
+    User,
+    Agent,
 }
 
 #[derive(Debug, Clone, Deserialize)]

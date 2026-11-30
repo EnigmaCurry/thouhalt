@@ -55,6 +55,14 @@ STATUS: **Experimental**
   person at it, `examples/construct.toml` one for a developer agent.
 - The folder the policy is kept in is protected from every agent, whatever
   a policy's lists say.
+- Whose words an agent was given. A line of intent is by "user" or by
+  "agent", and only a user's authorizes anything risky. Three ways a line
+  comes to be an agent's: a policy says so of everything its agents are told
+  (`[policy] said_by = "agent"`, for workers given their tasks by other
+  agents: the daemon's own word, whatever a harness says); a harness says
+  so of its session (pi: `THOUHALT_INTENT_BY=agent`); or the line is another
+  agent's message (pi: a mesh's inbox, `THOUHALT_INTENT_FROM`; Claude Code:
+  the task a subagent was started with).
 - A project's own `.thouhalt.toml`, found at or above the agent's folder: it
   may add protected paths, refused commands and tools, and commands that
   always need the user's say (`rules.ask`, which the user's own policy has
@@ -79,8 +87,8 @@ STATUS: **Experimental**
 
 ## Not built yet
 
-- Intent written by another agent (`"by": "agent"`): the pi extension sends
-  only what the user typed.
+- Routing a question to somebody: where there is no terminal, an "ask" is
+  a refusal that tells the agent to ask whoever gave it the task.
 
 ## Try it
 

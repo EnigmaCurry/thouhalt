@@ -94,6 +94,10 @@ deny = [
 ]
 
 [policy]
+# No line a seat is given is the user's, whatever its harness says of it: a
+# seat's first order is a "user" message that its senior wrote, and the rest
+# come over the mesh.
+said_by = "agent"
 text = """
 This agent is an officer of a working party of the fleet: one of several
 agents on one software project, each in a copy of the project that is its

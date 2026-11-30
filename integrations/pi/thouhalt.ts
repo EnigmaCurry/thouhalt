@@ -6,6 +6,12 @@
 //   THOUHALT_SOCKET     the daemon's socket (default $XDG_RUNTIME_DIR/thouhalt.sock)
 //   THOUHALT_AGENT      this agent's name in the verdict log
 //   THOUHALT_SANDBOXED  1 when the agent runs in a sandbox
+//   THOUHALT_INTENT_BY  agent: what this session is told comes from another
+//                       agent, not a person (a worker given its task by a
+//                       lead). Default: user
+//   THOUHALT_INTENT_FROM  the custom message types that carry other agents'
+//                       words into the session, sent as written by an agent
+//                       (default: cotal-inbox)
 //   THOUHALT_FAIL       closed (the default): with no daemon, calls are blocked;
 //                       open: with no daemon, calls go through
 //   THOUHALT_TIMEOUT    seconds to wait for a verdict (default 30)
@@ -97,16 +103,29 @@ function intent(ctx: any): { by: string; text: string }[] {
   } catch {
     return lines;
   }
+  // Whose words the session's "user" messages are, and which messages put
+  // there by an extension are other agents' words (a mesh's inbox).
+  const user = env.THOUHALT_INTENT_BY === "agent" ? "agent" : "user";
+  const from = (env.THOUHALT_INTENT_FROM ?? "cotal-inbox").split(",").map((t) => t.trim()).filter((t) => t);
+  const words = (content: unknown): string =>
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.filter((part: any) => part?.type === "text").map((part: any) => part.text).join("\n")
+        : "";
   for (const entry of entries) {
-    if (entry?.type !== "message" || entry.message?.role !== "user") continue;
-    const content = entry.message.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content.filter((part: any) => part?.type === "text").map((part: any) => part.text).join("\n")
-          : "";
-    if (text.trim()) lines.push({ by: "user", text: clip(text.trim()) });
+    let by: string;
+    let text: string;
+    if (entry?.type === "message" && entry.message?.role === "user") {
+      by = user;
+      text = words(entry.message.content);
+    } else if (entry?.type === "custom_message" && from.includes(entry.customType)) {
+      by = "agent";
+      text = words(entry.content);
+    } else {
+      continue;
+    }
+    if (text.trim()) lines.push({ by, text: clip(text.trim()) });
   }
   // The task, and the latest: the daemon chooses how much of it a model sees.
   return lines.length > 61 ? [lines[0], ...lines.slice(-60)] : lines;

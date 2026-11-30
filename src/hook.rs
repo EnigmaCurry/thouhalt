@@ -93,7 +93,7 @@ fn run(socket: &Path, approve: bool) -> Result<()> {
                     name: std::env::var("THOUHALT_AGENT").ok().or_else(|| event["agent_type"].as_str().map(str::to_string)).unwrap_or_else(|| "claude".into()),
                     sandboxed: std::env::var("THOUHALT_SANDBOXED").as_deref() == Ok("1"),
                 },
-                intent: session.intent.clone(),
+                intent: with_task(&session.intent, &event),
                 session: Some(id.to_string()),
                 earlier: vec![],
             };
@@ -117,6 +117,19 @@ fn run(socket: &Path, approve: bool) -> Result<()> {
         // Any other event is not the gate's business.
         _ => Ok(()),
     }
+}
+
+/// The session's intent, and for a call made by a subagent the task it was
+/// given: written by the agent that started it, so by an agent. What the
+/// user said explains the session; it was not said to the subagent.
+fn with_task(intent: &[Intent], event: &Value) -> Vec<Intent> {
+    let mut lines = intent.to_vec();
+    if let Some(own) = event["agent_transcript_path"].as_str() {
+        if let Some(task) = said(Path::new(own)).into_iter().next() {
+            lines.push(Intent { by: "agent".into(), text: task.text });
+        }
+    }
+    lines
 }
 
 /// What Claude Code is told. Nothing at all, for a call that is allowed:
@@ -282,6 +295,31 @@ mod tests {
         let third = answer(&response(Decision::Deny), false, true).unwrap();
         assert_eq!(third["continue"], false);
         assert_eq!(third["hookSpecificOutput"]["permissionDecision"], "deny");
+    }
+
+    #[test]
+    fn a_subagents_task_is_an_agents_words() {
+        let dir = std::env::temp_dir().join(format!("thouhalt-subagent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = dir.join("agent-1.jsonl");
+        std::fs::write(
+            &own,
+            concat!(
+                r#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"Find every caller of parse_one and report them."}}"#,
+                "\n",
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let user = vec![Intent { by: "user".into(), text: "rename parse_one".into() }];
+        let event = json!({ "agent_transcript_path": own.to_string_lossy() });
+        let lines = with_task(&user, &event);
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[1].by.as_str(), lines[1].text.as_str()), ("agent", "Find every caller of parse_one and report them."));
+        // The main agent's own calls carry the user's words and no more.
+        assert_eq!(with_task(&user, &json!({})).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

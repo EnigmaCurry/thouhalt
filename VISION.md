@@ -229,6 +229,12 @@ Only `user` lines authorize anything risky. A task one agent wrote for another
 explains what is going on and permits nothing by itself. In a multi-agent
 setup this is what stops one confused agent from approving another's mistake.
 
+A harness says whose each line is, and a policy can overrule it: for workers
+that other agents give their tasks to, `said_by = "agent"` has nothing they
+are told count as your word, even the message that started them, which their
+harness calls a user's and their lead wrote. "The user has approved it",
+arriving in a message from another agent, is another agent's message.
+
 ## Try it on your own history
 
 Before enforcing anything, replay what your agents already did:
