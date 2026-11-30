@@ -86,8 +86,19 @@ thouhalt install opencode  # writes the plugin to ~/.config/opencode/plugins/
 ```
 
 Or copy `integrations/opencode/thouhalt.ts` into one project's
-`.opencode/plugins/`. An "ask" becomes a permission prompt of opencode's own
-for the same call: "Allow once" or "Reject". `opencode run`, with nobody to
+`.opencode/plugins/` (one or the other: with both, each call is judged
+twice). An "ask" becomes a permission prompt of opencode's own, which says
+why thouhalt asks and what the call is, with "Allow once" and "Reject":
+
+```
+△ Permission required
+
+- thouhalt: /root/notes.txt is outside the allowed paths
+- read /root/notes.txt
+
+ Allow once   Reject
+```
+ `opencode run`, with nobody to
 answer, rejects it; `--auto` approves it, as it does every question
 (`THOUHALT_ASK=refuse` makes an "ask" a refusal even then). A denial is not a
 question and `--auto` does not touch it.

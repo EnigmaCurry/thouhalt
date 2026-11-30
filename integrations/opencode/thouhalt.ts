@@ -19,10 +19,10 @@
 // opencode's background service is one process for every session: give it
 // its settings when it is started, or use `opencode --standalone`.
 //
-// An "ask" becomes a permission request of opencode's own for the same call,
-// so the question is put where opencode puts its questions and shows what
-// is to be run ("Allow once" or "Reject": it is never remembered). A run
-// with nobody to answer
+// An "ask" becomes a permission request of opencode's own, so the question
+// is put where opencode puts its questions. It shows why thouhalt asks and
+// what the call is, with "Allow once" and "Reject": it is never remembered.
+// A run with nobody to answer
 // (`opencode run`) rejects it. `--auto` approves it: that flag is the user
 // answering yes to every question beforehand, and thouhalt's are among
 // them. A denial is never a question, and `--auto` does not touch it.
@@ -96,6 +96,18 @@ function clip(text: string): string {
   return `${text.slice(0, 3000)}\n[…]\n${text.slice(-800)}`;
 }
 
+/** A call in one line, for the person asked about it. */
+function what(tool: string, input: any): string {
+  const one = (text: string) => {
+    const line = text.replace(/\s+/g, " ").trim();
+    return line.length > 300 ? `${line.slice(0, 300)}…` : line;
+  };
+  if (typeof input?.command === "string") return one(`$ ${input.command}`);
+  if (typeof input?.path === "string") return one(`${tool} ${input.path}`);
+  if (typeof input?.url === "string") return one(`${tool} ${input.url}`);
+  return one(`${tool} ${JSON.stringify(input ?? {})}`);
+}
+
 /**
  * What was judged is what runs: a plugin loaded later could change a call's
  * input in place, so it is frozen once judged.
@@ -156,15 +168,16 @@ export default Plugin.define({
       if (verdict.effect === "ask" && env.THOUHALT_ASK !== "refuse") {
         // opencode asks, and rejects by throwing: its own words reach the
         // agent, and the call does not run.
+        // opencode's dialog prints what it knows of the tool call and never
+        // a plugin's own words, except for a shell request that names no
+        // call: then it prints the request's lines. So that is how the
+        // question is put, whatever the tool: why, then what.
         await ctx.permission.assert({
           sessionID: input.sessionID,
           agent: input.agent,
-          action: input.tool,
-          resources: [
-            typeof input.input?.command === "string" ? input.input.command : typeof input.input?.path === "string" ? input.input.path : "*",
-          ],
+          action: "shell",
+          resources: [`thouhalt: ${verdict.reason}`, what(input.tool, input.input)],
           metadata: { thouhalt: `thouhalt: ${verdict.reason}` },
-          source: { type: "tool", messageID: input.messageID, id: input.id },
         });
         denied.set(input.sessionID, 0);
         freeze(input.input);
