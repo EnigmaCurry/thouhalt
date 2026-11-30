@@ -2,6 +2,8 @@
 name = "thouhalt"
 version = "0.1.0"
 edition = "2024"
+description = "A second opinion on every tool call your coding agent makes, before it runs."
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"

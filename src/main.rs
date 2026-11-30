@@ -132,9 +132,12 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         top: usize,
     },
-    /// Put thouhalt where a harness loads it: pi (its extension) or claude (its hooks)
+    /// Put thouhalt where it is run from: pi (its extension), claude (its hooks), service (a systemd user unit for the daemon)
     Install {
         harness: String,
+        /// service: the unit file to write [default: ~/.config/systemd/user/thouhalt.service]
+        #[arg(long)]
+        unit: Option<PathBuf>,
         /// claude: the settings file to put the hooks in [default: ~/.claude/settings.json]
         #[arg(long)]
         settings: Option<PathBuf>,
@@ -249,7 +252,19 @@ fn run(cli: Cli) -> Result<ExitCode> {
             "claude" => return Ok(hook::claude(&socket, approve)),
             other => bail!("no hook for {other}: claude"),
         },
-        Command::Install { harness, settings, approve } => match harness.as_str() {
+        Command::Install { harness, unit, settings, approve } => match harness.as_str() {
+            "service" => {
+                let unit = unit.unwrap_or_else(|| config::home().join(".config/systemd/user/thouhalt.service"));
+                if unit.exists() {
+                    println!("{} is already there: left as it is", unit.display());
+                } else {
+                    if let Some(dir) = unit.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::write(&unit, format!(include_str!("../integrations/systemd/thouhalt.service"), program = whereabouts()?.display()))?;
+                    println!("wrote {}\nstart it now, and at every login:  systemctl --user enable --now thouhalt", unit.display());
+                }
+            }
             "pi" => {
                 let dir = config::home().join(".pi/agent/extensions");
                 std::fs::create_dir_all(&dir)?;
@@ -261,10 +276,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 let settings = settings.unwrap_or_else(|| config::home().join(".claude/settings.json"));
                 // Claude Code lets a call through when its hook cannot be
                 // started: name the program by its whole path.
-                let program = std::env::var_os("PATH")
-                    .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("thouhalt")).find(|p| p.is_file()))
-                    .or_else(|| std::env::current_exe().ok())
-                    .context("cannot tell where thouhalt is")?;
+                let program = whereabouts()?;
                 let command = format!("{} hook claude{}", program.display(), if approve { " --approve" } else { "" });
                 if hook::install(&settings, &command)? {
                     println!("wrote {}: Claude Code sessions that read it now ask thouhalt before each tool call", settings.display());
@@ -272,8 +284,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     println!("{} already has thouhalt's hooks", settings.display());
                 }
             }
-            other => bail!("no integration for {other}: pi, claude"),
+            other => bail!("no integration for {other}: pi, claude, service"),
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// This program by its whole path, as something else is to run it: where it
+/// is on the PATH if it is there, or where it is running from.
+fn whereabouts() -> Result<PathBuf> {
+    std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("thouhalt")).find(|p| p.is_file()))
+        .or_else(|| std::env::current_exe().ok())
+        .context("cannot tell where thouhalt is")
 }

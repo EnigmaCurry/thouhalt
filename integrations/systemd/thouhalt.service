@@ -1,0 +1,14 @@
+[Unit]
+Description=thouhalt: the tool-call safety gate (judges each tool call an agent proposes)
+
+[Service]
+# The classifier's key, if the policy takes it from the environment
+# (key = {{ env = "..." }}): one NAME=value line in a file only you can read.
+# The "-" lets the service start without the file.
+EnvironmentFile=-%h/.config/thouhalt/env
+ExecStart={program} serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
