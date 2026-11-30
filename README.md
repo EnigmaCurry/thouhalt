@@ -478,10 +478,8 @@ around as the sandbox is.
   refusal that tells the agent to ask whoever gave it the task.
 - A daemon serves the computer it runs on. An agent on another computer
   needs the socket carried to it.
-- It is not on crates.io.
 
-`cargo test` runs the unit tests. [VISION.md](VISION.md) is the README this
-one was written towards, before any of it was built.
+`cargo test` runs the unit tests.
 
 ## License
 
