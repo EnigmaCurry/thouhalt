@@ -161,6 +161,11 @@ pub struct Rules {
     /// Commands that always need the user's say.
     #[serde(default)]
     pub ask: Vec<String>,
+    /// Commands the model is always to read, even where `allow` would
+    /// settle them: `allow` has "git checkout", `judge` has
+    /// "git checkout --", which throws work away.
+    #[serde(default)]
+    pub judge: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
 }

@@ -43,6 +43,8 @@ struct Rules {
     deny: Vec<String>,
     #[serde(default)]
     ask: Vec<String>,
+    #[serde(default)]
+    judge: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -79,7 +81,7 @@ pub fn tighten(base: &Config, cwd: &Path) -> Result<Option<Config>> {
     let Some(file) = find(cwd) else { return Ok(None) };
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
     let project: Project = toml::from_str(&text).with_context(|| {
-        format!("{} is not a project policy (it may only tighten: mode, paths.otherwise, paths.writes, paths.protected, rules.deny, rules.ask, tools.deny)", file.display())
+        format!("{} is not a project policy (it may only tighten: mode, paths.otherwise, paths.writes, paths.protected, rules.deny, rules.ask, rules.judge, tools.deny)", file.display())
     })?;
     let root = file.parent().unwrap_or(Path::new("/"));
     let mut cfg = base.clone();
@@ -115,6 +117,7 @@ pub fn tighten(base: &Config, cwd: &Path) -> Result<Option<Config>> {
     }));
     cfg.rules.deny.extend(project.rules.deny);
     cfg.rules.ask.extend(project.rules.ask);
+    cfg.rules.judge.extend(project.rules.judge);
     cfg.tools.deny.extend(project.tools.deny);
     Ok(Some(cfg))
 }
@@ -181,6 +184,7 @@ mod tests {
             [rules]
             deny = ["cargo publish"]
             ask = ["git push"]
+            judge = ["cargo test"]
             [tools]
             deny = ["mcp__mail__*"]
             "#,
@@ -192,6 +196,7 @@ mod tests {
         assert!(cfg.paths.protected.contains(&"~/.ssh".to_string()), "the user's own are kept");
         assert!(cfg.rules.deny.contains(&"cargo publish".to_string()) && cfg.rules.deny.contains(&"sudo".to_string()));
         assert_eq!(cfg.rules.ask, ["git push"]);
+        assert_eq!(cfg.rules.judge, ["cargo test"]);
         assert_eq!(cfg.tools.deny, ["mcp__mail__*"]);
     }
 

@@ -38,7 +38,7 @@ read      = ["{workspace}", "/usr", "/etc", "~/.cargo", "~/.rustup"]
 protected = ["~/.ssh", "~/.gnupg", "~/.config/thouhalt", "**/.env", "**/*.key"]
 
 # Shell commands, as words. A command matches when it begins with them; `*`
-# is any one word. `deny` is looked for in every command found in the line.
+# is any one word, and inside a word any run of characters ("git pull http*"). `deny` is looked for in every command found in the line.
 # `allow` settles a line only when the whole of it was understood (plain
 # commands joined by | && || ;) and every command in it matches.
 [rules]
@@ -49,6 +49,9 @@ allow = [
 ]
 deny = ["sudo"]
 ask  = []                        # commands that always need your say, e.g. "git push"
+judge = []                       # commands the model always reads, even where `allow`
+                                 # would settle them: e.g. "git checkout --" beside
+                                 # an allowed "git checkout"
 
 # Read by the classifier, in plain words.
 [policy]

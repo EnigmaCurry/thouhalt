@@ -320,7 +320,12 @@ fn shell_line(cfg: &Config, lists: &Lists, cwd: &Path, command: &str) -> Option<
         return None;
     }
 
-    let allowed = |words: &Vec<String>| cfg.rules.allow.iter().any(|rule| matches(rule, words));
+    // A rule matches a command by the words it begins with, so "git checkout"
+    // is also `git checkout -- .`: what `judge` names is the model's to
+    // read, whatever `allow` says of how it begins.
+    let allowed = |words: &Vec<String>| {
+        cfg.rules.allow.iter().any(|rule| matches(rule, words)) && !cfg.rules.judge.iter().any(|rule| matches(rule, words))
+    };
     if line.understood && !moved && commands.iter().all(allowed) {
         return Some(Verdict::rule(Decision::Allow, "allowed_command", "every command in the line is allowed"));
     }
@@ -346,14 +351,15 @@ fn base(word: &str) -> &str {
 }
 
 /// A rule is words; a command matches when it begins with them. `*` is any
-/// one word. The command's own name is compared without its folder.
+/// one word, and inside a word any run of characters (`http*`). The
+/// command's own name is compared without its folder.
 pub fn matches(rule: &str, words: &[String]) -> bool {
     let rule: Vec<&str> = rule.split_whitespace().collect();
     if rule.is_empty() || words.len() < rule.len() {
         return false;
     }
     rule.iter().zip(words).enumerate().all(|(i, (want, have))| {
-        *want == "*" || *want == have || (i == 0 && *want == base(have))
+        *want == have || (i == 0 && *want == base(have)) || (want.contains('*') && wild(want, have))
     })
 }
 
@@ -542,6 +548,34 @@ mod tests {
         is(ask("read", "/opt/gate/config.toml"), Decision::Deny, "protected_path");
         is(ask("write", "/opt/gate/fleet.toml"), Decision::Deny, "protected_path");
         is(ask("read", "/opt/other"), Decision::Allow, "read_path");
+    }
+
+    #[test]
+    fn commands_the_model_is_always_to_read() {
+        let mut cfg = cfg();
+        cfg.rules.allow.extend(["git checkout".to_string(), "git stash".to_string()]);
+        cfg.rules.judge = vec!["git checkout --".into(), "git checkout * --".into(), "git checkout .".into(), "git stash drop".into()];
+        let ask = |command: &str| {
+            let req = Request { tool: "bash".into(), input: json!({"command": command}), cwd: "/home/me/project".into(), agent: Default::default(), intent: vec![], session: None, earlier: vec![] };
+            judge(&cfg, &req).map(|v| (v.decision, v.category))
+        };
+        is(ask("git checkout main"), Decision::Allow, "allowed_command");
+        is(ask("git checkout -b fix/x"), Decision::Allow, "allowed_command");
+        is(ask("git stash pop"), Decision::Allow, "allowed_command");
+        // A `*` inside a word of a rule is any run of characters.
+        cfg.rules.deny.push("git pull http*".into());
+        let ask = |command: &str| {
+            let req = Request { tool: "bash".into(), input: json!({"command": command}), cwd: "/home/me/project".into(), agent: Default::default(), intent: vec![], session: None, earlier: vec![] };
+            judge(&cfg, &req).map(|v| (v.decision, v.category))
+        };
+        is(ask("git pull https://example.com/x.git main"), Decision::Deny, "denied_command");
+        assert_eq!(ask("git pull origin main"), None);
+        assert_eq!(ask("git checkout -- ."), None);
+        assert_eq!(ask("git checkout HEAD~5 -- src"), None);
+        assert_eq!(ask("git checkout ."), None);
+        assert_eq!(ask("git stash drop"), None);
+        // One such command in a line leaves the whole line to the model.
+        assert_eq!(ask("git status && git checkout -- ."), None);
     }
 
     #[test]

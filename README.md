@@ -29,6 +29,10 @@ STATUS: **Experimental**
   skip their prompt). With no daemon the call is refused, and the entry is
   written with `onFailure: "block"`, without which Claude Code runs a call
   whose hook is missing or slow. Three refusals in a row end the turn.
+- `rules.judge`: commands the model always reads, even where `allow` would
+  settle them. A rule matches a command by the words it begins with, so an
+  allowed "git checkout" is also `git checkout -- .`; `judge` names the
+  forms that throw work away.
 - Tools by name: `[tools] allow` and `deny`, for the tools (MCP's, say) that
   neither read a path nor run a shell.
 - `thouhalt init`, `check`, `mode`, `log`, `install pi`.

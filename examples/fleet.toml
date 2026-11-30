@@ -56,12 +56,32 @@ allow = [
   # git, in its own tree: nothing of a seat's is ever pushed
   "git status", "git diff", "git log", "git show", "git branch", "git blame",
   "git ls-files", "git rev-parse", "git grep", "git add", "git commit",
+  # Bringing a moved test branch into its own tree, and settling the merge:
+  # the fleet's tools tell an officer to (`git pull origin fleet/NAME/test`).
+  # A seat's origin is a senior's tree on this computer.
+  "git pull origin", "git fetch origin", "git merge",
+  "git checkout", "git switch",
+  "git stash push", "git stash pop", "git stash apply", "git stash list", "git stash show",
+]
+# Forms of those that throw away work not committed: the model reads them,
+# and the words below tell it to refuse. `git restore`, `git reset`,
+# `git clean`, `git stash drop|clear` and a bare `git stash` are on no list
+# and so are the model's too.
+judge = [
+  "git checkout --", "git checkout * --", "git checkout .",
+  "git checkout -f", "git checkout --force",
+  "git switch -f", "git switch --force", "git switch --discard-changes", "git switch -C",
+  "git pull origin --force", "git fetch origin --force",
 ]
 deny = [
   "sudo",
   # The fleet's work reaches the project by its own tools (team_report,
   # land), and the project's branch by the user's `fleet promote`.
   "git push", "fleet promote",
+  # A seat's code comes from its senior's tree (origin) and nowhere else.
+  "git pull http*", "git pull ssh:*", "git pull git@*", "git pull git:*",
+  "git fetch http*", "git fetch ssh:*", "git fetch git@*", "git fetch git:*",
+  "git remote add", "git remote set-url",
   # A seat's shell is not the mesh's operator.
   "cotal send", "cotal chat", "cotal join", "cotal spawn", "cotal stop",
   "cotal down", "cotal up", "cotal auth", "cotal mcp",
