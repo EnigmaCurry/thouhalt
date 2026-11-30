@@ -1,0 +1,28 @@
+# thouhalt's own project policy: what an agent working on the gate may not
+# do to the gate that is watching it. It tightens the user's policy and can
+# do nothing else (README, "A project's own .thouhalt.toml").
+#
+# On this computer the service runs this checkout's own build
+# (~/.local/bin/thouhalt -> target/release/thouhalt), so an agent here is
+# building the thing that judges it. `cargo build` cannot be refused, and a
+# new build takes effect at the next restart: so the restart is asked about.
+
+[rules]
+deny = [
+  # Turning the gate down or off.
+  "thouhalt mode *",
+  "systemctl --user stop thouhalt",
+  "systemctl --user disable thouhalt",
+  "systemctl --user mask thouhalt",
+  "pkill thouhalt", "pkill -x thouhalt", "pkill -f thouhalt", "killall thouhalt",
+  # Publishing it, or overwriting what is published.
+  "cargo publish",
+  "git push --force", "git push -f",
+]
+ask = [
+  # Puts a new build of the gate in charge of every gated agent.
+  "systemctl --user restart thouhalt",
+  # Writes the extension every pi session loads.
+  "thouhalt install",
+  "cargo install",
+]
