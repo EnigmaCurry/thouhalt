@@ -220,7 +220,7 @@ impl Default for Tools {
         Tools {
             read: list(&["read", "grep", "find", "ls", "glob"]),
             write: list(&["write", "edit", "multiedit", "notebookedit"]),
-            shell: list(&["bash"]),
+            shell: list(&["bash", "shell"]),
             allow: vec![],
             deny: vec![],
         }

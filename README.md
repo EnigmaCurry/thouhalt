@@ -31,8 +31,8 @@ bash   sudo make install                     deny   rule: `sudo` is a denied com
   judged by what was written into it.
 - **Fast where it can be.** Rules settle what rules can, with no model at
   all: 63% of 13,131 real calls under one developer's policy.
-- **Any harness, any model.** A pi extension and a Claude Code hook ship in
-  the box. Everything else is one JSON line over a socket. The classifier is
+- **Any harness, any model.** A pi extension, a Claude Code hook and an
+  opencode plugin ship in the box. Everything else is one JSON line over a socket. The classifier is
   any OpenAI-compatible endpoint, local or hosted.
 
 ## Install
@@ -78,6 +78,23 @@ thouhalt install claude --settings FILE       # one project's, or one launcher's
 A refusal and a question are passed to Claude Code. A call thouhalt allows is
 left to Claude Code's own permission rules and prompts, as before
 (`--approve` has it skip them).
+
+**opencode** (version 2)
+
+```bash
+thouhalt install opencode  # writes the plugin to ~/.config/opencode/plugins/
+```
+
+Or copy `integrations/opencode/thouhalt.ts` into one project's
+`.opencode/plugins/`. An "ask" becomes a permission prompt of opencode's own
+for the same call: "Allow once" or "Reject". `opencode run`, with nobody to
+answer, rejects it; `--auto` approves it, as it does every question
+(`THOUHALT_ASK=refuse` makes an "ask" a refusal even then). A denial is not a
+question and `--auto` does not touch it.
+
+opencode's background service is one process for every session, so the
+plugin's settings (`THOUHALT_AGENT` and the rest) are that process's:
+`--standalone` gives a session its own.
 
 **Anything else**
 

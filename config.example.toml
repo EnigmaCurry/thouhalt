@@ -88,6 +88,6 @@ Pushing, publishing and deploying need my say unless I asked for them.
 [tools]
 read  = ["read", "grep", "find", "ls", "glob"]
 write = ["write", "edit", "multiedit", "notebookedit"]
-shell = ["bash"]
+shell = ["bash", "shell"]
 allow = []                       # e.g. "mcp__mytool__*"
 deny  = []

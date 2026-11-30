@@ -133,7 +133,7 @@ say in the reason what the officer should report to its senior.
 [tools]
 read  = ["read", "grep", "find", "ls", "glob"]
 write = ["write", "edit", "multiedit", "notebookedit"]
-shell = ["bash"]
+shell = ["bash", "shell"]
 # The fleet's tools that only look, report or speak; the face, which is a
 # display; and the mesh's, which the broker holds each seat to by its grants.
 allow = [
