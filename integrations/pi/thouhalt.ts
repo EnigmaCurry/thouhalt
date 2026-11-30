@@ -70,6 +70,17 @@ function ask(request: unknown, signal?: AbortSignal): Promise<Verdict> {
   });
 }
 
+/**
+ * What was judged is what runs. pi lets an extension loaded later change a
+ * call's input in place, with no second look, so a judged input is frozen:
+ * a later change to it is refused where it is tried.
+ */
+function freeze(value: unknown): void {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const inner of Object.values(value as object)) freeze(inner);
+}
+
 /** A long message keeps its start and its end. */
 function clip(text: string): string {
   const most = 4000;
@@ -135,6 +146,7 @@ export default function (pi: ExtensionAPI) {
 
     if (verdict.effect === "allow") {
       deniedInARow = 0;
+      freeze(event.input);
       return;
     }
 
@@ -149,6 +161,7 @@ export default function (pi: ExtensionAPI) {
       const ok = await ctx.ui.confirm("thouhalt: allow this?", `${request.tool}: ${what.slice(0, 400)}\n\n${verdict.reason}`);
       if (ok) {
         deniedInARow = 0;
+        freeze(event.input);
         return;
       }
       return { block: true, reason: `The user said no to this call (${verdict.reason}).` };

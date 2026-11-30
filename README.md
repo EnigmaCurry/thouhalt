@@ -37,7 +37,8 @@ A second opinion on every tool call your coding agent makes, before it runs.
   one machine, written from its own session logs.
 - The pi extension (`integrations/pi/thouhalt.ts`): asks before every tool
   call and obeys. An "ask" is a confirm dialog, or a block where there is no
-  terminal. Three denials in a row end the turn.
+  terminal. Three denials in a row end the turn. A judged input is frozen,
+  so an extension loaded later cannot change what runs.
 
 ## Not built yet
 
