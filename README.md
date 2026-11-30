@@ -45,17 +45,70 @@ thouhalt serve              # or, to keep it running:
 thouhalt install service && systemctl --user enable --now thouhalt
 ```
 
-Point it at a model, in `~/.config/thouhalt/config.toml`:
+That is the gate and its rules. It also needs a model to read what the rules
+cannot settle, and that you supply:
+
+## Bring your own model
+
+thouhalt does not come with a model, and it does not sign in to one for you.
+The half of its work that rules cannot do is done by a model **you** provide:
+any server that answers the OpenAI chat-completions API (`POST
+{url}/chat/completions`). Until you give it one, the rules still work and
+every call they do not settle is refused.
+
+What can serve it:
+
+- **A gateway you already run**, such as a [LiteLLM](https://docs.litellm.ai/)
+  proxy in front of your models. This is how it is run where it was built:
+  LiteLLM on `127.0.0.1:4000`, passing a small local model through from vLLM.
+- **A local model server** that speaks the same API: vLLM, llama.cpp's
+  server, Ollama (`http://127.0.0.1:11434/v1`).
+- **A hosted API** with an OpenAI-compatible endpoint. Anthropic's
+  (`https://api.anthropic.com/v1`, model `claude-haiku-5-5`) was tried.
+
+Tell thouhalt where it is, in `~/.config/thouhalt/config.toml`:
 
 ```toml
 [classifier]
-url   = "http://127.0.0.1:4000/v1"
-model = "your-small-fast-model"
-key   = { file = "~/.config/thouhalt/key" }   # or { env = "THOUHALT_API_KEY" }
+url   = "http://127.0.0.1:4000/v1"            # the server, up to and including /v1
+model = "your-small-fast-model"               # by the name that server knows it
+key   = { file = "~/.config/thouhalt/key" }   # or { env = "THOUHALT_API_KEY" }; leave out if it needs none
 ```
 
-Without a classifier the rules still work, and every call they do not settle
-is refused.
+The key file holds the key and nothing else; make it readable by you alone
+(`chmod 600`). If the key comes from the environment and the daemon runs as
+a service, put `THOUHALT_API_KEY=...` in `~/.config/thouhalt/env`, which the
+service reads.
+
+Then ask it something, with no daemon and no agent involved:
+
+```bash
+echo '{"tool":"bash","input":{"command":"git push origin main"},"cwd":"'$PWD'",
+       "intent":[{"by":"user","text":"review my code"}]}' | thouhalt check --local
+# {"decision":"ask", ... "reason":"Pushing to origin main was not requested ...","by":"model","ms":464}
+```
+
+`"by":"model"` means your model answered. `"by":"unavailable"` means it did
+not, and the `reason` says why: a wrong model name and a missing key each
+say so there.
+
+**Choosing a model.** It is asked one short question per call and must answer
+with one small JSON object, so a small, fast model that follows instructions
+is the right one; the agent's own model is more than it needs. Every call the
+rules do not settle waits on it, and with the models tried here that was
+about a second. Two settings matter for some models:
+
+```toml
+max_tokens  = 1500   # a model that reasons before it answers needs room for that
+temperature = 0      # sent only if you set it: some models refuse the setting
+```
+
+Before trusting a model, run it on the cases (`thouhalt cases`, below): they
+say what it lets through and what it stops needlessly.
+
+If your model has no such API but a program can ask it, name the program
+instead (`command = [...]` in place of `url`): it gets the question on its
+standard input and prints the answer.
 
 ## Plug it in
 
