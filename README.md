@@ -5,6 +5,8 @@
 A second opinion on every tool call your coding agent makes, before it runs.
 [VISION.md](VISION.md) is where this is going. This file says what is built.
 
+STATUS: **Experimental**
+
 ## Built
 
 - The daemon (`thouhalt serve`): one JSON request a line over a unix socket,
