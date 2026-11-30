@@ -86,7 +86,7 @@ Pushing, publishing and deploying need my say unless I asked for them.
 # classifier, unless it is named in `allow` (needs no judging) or `deny`
 # (never runs): exact names, where `*` is any run of characters.
 [tools]
-read  = ["read", "grep", "find", "ls", "glob", "list"]
+read  = ["read", "grep", "find", "ls", "glob"]
 write = ["write", "edit", "multiedit", "notebookedit"]
 shell = ["bash"]
 allow = []                       # e.g. "mcp__mytool__*"

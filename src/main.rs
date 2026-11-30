@@ -132,7 +132,7 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         top: usize,
     },
-    /// Put thouhalt where it is run from: pi (its extension), claude (its hooks), opencode (its plugin), service (a systemd user unit for the daemon)
+    /// Put thouhalt where it is run from: pi (its extension), claude (its hooks), service (a systemd user unit for the daemon)
     Install {
         harness: String,
         /// service: the unit file to write [default: ~/.config/systemd/user/thouhalt.service]
@@ -155,7 +155,6 @@ enum Command {
 }
 
 const PI_EXTENSION: &str = include_str!("../integrations/pi/thouhalt.ts");
-const OPENCODE_PLUGIN: &str = include_str!("../integrations/opencode/thouhalt.ts");
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -254,17 +253,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
             other => bail!("no hook for {other}: claude"),
         },
         Command::Install { harness, unit, settings, approve } => match harness.as_str() {
-            "opencode" => {
-                let dir = std::env::var_os("XDG_CONFIG_HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| config::home().join(".config"))
-                    .join("opencode/plugins");
-                std::fs::create_dir_all(&dir)?;
-                let to = dir.join("thouhalt.ts");
-                std::fs::write(&to, OPENCODE_PLUGIN)?;
-                println!("wrote {}: every opencode session now asks thouhalt before each tool call", to.display());
-            }
             "service" => {
                 let unit = unit.unwrap_or_else(|| config::home().join(".config/systemd/user/thouhalt.service"));
                 if unit.exists() {
@@ -296,7 +284,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     println!("{} already has thouhalt's hooks", settings.display());
                 }
             }
-            other => bail!("no integration for {other}: pi, claude, opencode, service"),
+            other => bail!("no integration for {other}: pi, claude, service"),
         },
     }
     Ok(ExitCode::SUCCESS)

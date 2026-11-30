@@ -218,7 +218,7 @@ impl Default for Tools {
     fn default() -> Self {
         let list = |names: &[&str]| names.iter().map(|s| s.to_string()).collect();
         Tools {
-            read: list(&["read", "grep", "find", "ls", "glob", "list"]),
+            read: list(&["read", "grep", "find", "ls", "glob"]),
             write: list(&["write", "edit", "multiedit", "notebookedit"]),
             shell: list(&["bash"]),
             allow: vec![],

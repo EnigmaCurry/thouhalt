@@ -99,7 +99,7 @@ fn row(entry: &Value) -> String {
 /// The part of a call worth showing: the command, or the path.
 pub fn what(request: &Value) -> String {
     let input = &request["input"];
-    for key in ["command", "path", "file_path", "filePath", "notebook_path", "pattern", "url"] {
+    for key in ["command", "path", "file_path", "notebook_path", "pattern", "url"] {
         if let Some(s) = input[key].as_str() {
             return s.split_whitespace().collect::<Vec<_>>().join(" ");
         }
