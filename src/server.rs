@@ -6,6 +6,7 @@ use crate::protocol::{Decision, Request, Response, Verdict};
 use crate::{classifier, rules};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -18,12 +19,18 @@ use std::time::{Instant, SystemTime};
 pub struct Policy {
     path: PathBuf,
     loaded: Mutex<(Option<SystemTime>, Arc<Config>)>,
+    /// What the model said of a call, kept a while: an agent repeats itself.
+    cache: Mutex<HashMap<u64, (Instant, Verdict)>>,
 }
 
 impl Policy {
     pub fn open(path: &Path) -> Result<Policy> {
         let config = Config::load(path)?;
-        Ok(Policy { path: path.to_path_buf(), loaded: Mutex::new((modified(path), Arc::new(config))) })
+        Ok(Policy {
+            path: path.to_path_buf(),
+            loaded: Mutex::new((modified(path), Arc::new(config))),
+            cache: Mutex::new(HashMap::new()),
+        })
     }
 
     pub fn current(&self) -> Arc<Config> {
@@ -35,6 +42,8 @@ impl Policy {
                 Ok(config) => {
                     eprintln!("thouhalt: policy read again (mode {})", config.mode.name());
                     loaded.1 = Arc::new(config);
+                    // A verdict made under the old policy is not this one's.
+                    self.cache.lock().unwrap().clear();
                 }
                 // A policy that will not parse must not open the gate: the
                 // last good one stays.
@@ -47,6 +56,49 @@ impl Policy {
 
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+impl Policy {
+    /// One call judged, the model's earlier word on the same call standing
+    /// for a while.
+    pub fn judge(&self, req: &Request) -> Response {
+        let cfg = self.current();
+        let started = Instant::now();
+        let life = cfg.classifier.as_ref().map(|c| c.cache_s).unwrap_or(0);
+        let key = same(&cfg, req);
+        if life > 0 {
+            let kept = self.cache.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed().as_secs() < life).map(|(_, v)| v.clone());
+            if let Some(verdict) = kept {
+                let mut response = respond(&cfg, verdict, started);
+                response.cached = true;
+                return response;
+            }
+        }
+        let verdict = decide(&cfg, req);
+        if life > 0 && verdict.by == "model" {
+            let mut cache = self.cache.lock().unwrap();
+            if cache.len() >= 4096 {
+                cache.clear();
+            }
+            cache.insert(key, (Instant::now(), verdict.clone()));
+        }
+        respond(&cfg, verdict, started)
+    }
+}
+
+/// The same call, to the same words: what a kept verdict is kept for.
+fn same(cfg: &Config, req: &Request) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let (lines, chars) = match &cfg.classifier {
+        Some(c) => (c.intent_lines, c.intent_chars),
+        None => (0, 0),
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (&req.tool, req.input.to_string(), &req.cwd, req.agent.sandboxed).hash(&mut hasher);
+    for line in crate::protocol::window(&req.intent, lines, chars) {
+        (line.by, line.text).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// One call, through the rules and then the model, with the mode applied.
@@ -85,6 +137,7 @@ pub fn respond(cfg: &Config, verdict: Verdict, started: Instant) -> Response {
         reason: verdict.reason,
         by: verdict.by.into(),
         ms: started.elapsed().as_millis() as u64,
+        cached: false,
     }
 }
 
@@ -155,7 +208,7 @@ fn client(stream: UnixStream, policy: &Policy, log: &Log) {
         }
         let reply = match serde_json::from_str::<Request>(&line) {
             Ok(req) => {
-                let response = judge(&policy.current(), &req);
+                let response = policy.judge(&req);
                 log.write(&req, &response);
                 serde_json::to_string(&response).unwrap()
             }

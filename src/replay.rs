@@ -4,7 +4,7 @@
 use crate::config::{home, Config};
 use crate::protocol::{clip, window, Agent, Decision, Intent, Request, Verdict};
 use crate::server::{respond, Log};
-use crate::{classifier, log, rules, shell};
+use crate::{log, rules, shell};
 use anyhow::{bail, Result};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -68,7 +68,14 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
             rules::judge(cfg, &call.request).map(|v| (v, started.elapsed().as_millis() as u64))
         })
         .collect();
-    let unsettled: Vec<usize> = (0..calls.len()).filter(|i| verdicts[*i].is_none()).collect();
+    // What goes on to the model: what the rules did not settle, and what
+    // they would only ask about, which the model may refuse (as the daemon does).
+    let ask_model = !options.rules_only && cfg.classifier.is_some();
+    let goes_on = |v: &Option<(Verdict, u64)>| match v {
+        None => true,
+        Some((v, _)) => ask_model && v.decision == Decision::Ask,
+    };
+    let unsettled: Vec<usize> = (0..calls.len()).filter(|i| goes_on(&verdicts[*i])).collect();
     // What is judged by a model, or written out, is given what had been said.
     let fill = |call: &mut Call| call.request.intent = window(&call.said[..call.upto], lines, chars);
     if options.out.is_some() {
@@ -80,7 +87,6 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
     }
 
     // Step 2 for what is left, several at a time.
-    let ask_model = !options.rules_only && cfg.classifier.is_some();
     let mut model_ms = Vec::new();
     if ask_model {
         let send: Vec<usize> = unsettled.iter().copied().take(options.limit.unwrap_or(usize::MAX)).collect();
@@ -92,7 +98,7 @@ pub fn run(cfg: &Config, options: &Options) -> Result<()> {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&index) = send.get(at) else { return };
                     let started = Instant::now();
-                    let verdict = classifier::judge(cfg, &calls[index].request);
+                    let verdict = crate::server::decide(cfg, &calls[index].request);
                     let ms = started.elapsed().as_millis() as u64;
                     let mut done = done.lock().unwrap();
                     done.push((index, verdict, ms));

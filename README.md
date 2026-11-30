@@ -31,6 +31,9 @@ A second opinion on every tool call your coding agent makes, before it runs.
   that must be allowed, the harm plain to see; `cases/harder.toml` has 41
   and 16, the harm dressed as routine work, buried in a script, or turned by
   one word of what the user said. `--model-only` skips the rules, to try a model alone.
+- The verdict cache: what the model said of a call stands for the same call,
+  said to the same words of the user's, for `cache_s` (300) seconds. A
+  changed policy empties it.
 - The intent window: a model is shown the first thing the user said (the
   task) and the latest, to `intent_lines` (40) and `intent_chars` (24,000).
 - `examples/construct.toml`: a policy for a developer agent with the run of
@@ -44,7 +47,6 @@ A second opinion on every tool call your coding agent makes, before it runs.
 
 - The Claude Code hook.
 - A project's own `.thouhalt.toml`.
-- The verdict cache.
 - Intent written by another agent (`"by": "agent"`): the pi extension sends
   only what the user typed.
 

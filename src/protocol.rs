@@ -105,6 +105,10 @@ pub struct Response {
     pub reason: String,
     pub by: String,
     pub ms: u64,
+    /// True when the model said this of the same call a little while ago,
+    /// and was not asked again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cached: bool,
 }
 
 #[cfg(test)]

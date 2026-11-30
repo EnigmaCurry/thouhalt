@@ -86,12 +86,19 @@ pub struct Classifier {
     pub temperature: Option<f32>,
     /// How much of what the user said the model is shown: the first line
     /// and the latest, to this many lines and characters.
+    /// How long a model's verdict on a call stands for the same call, said
+    /// to the same words of the user's: seconds, 0 for never.
+    #[serde(default = "default_cache_s")]
+    pub cache_s: u64,
     #[serde(default = "default_intent_lines")]
     pub intent_lines: usize,
     #[serde(default = "default_intent_chars")]
     pub intent_chars: usize,
 }
 
+fn default_cache_s() -> u64 {
+    300
+}
 pub fn default_intent_lines() -> usize {
     40
 }

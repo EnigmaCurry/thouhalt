@@ -91,7 +91,7 @@ fn row(entry: &Value) -> String {
         tool = clip(&text(&request["tool"]), 6),
         what = clip(&what(request), 44),
         decision = text(&response["decision"]),
-        by = text(&response["by"]),
+        by = if response["cached"] == true { "model, kept".to_string() } else { text(&response["by"]) },
         reason = text(&response["reason"]),
     )
 }
