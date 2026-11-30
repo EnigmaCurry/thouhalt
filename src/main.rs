@@ -220,11 +220,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if !matches!(mode.as_str(), "observe" | "enforce" | "strict") {
                 bail!("{mode} is not a mode: observe, enforce or strict");
             }
-            let text = std::fs::read_to_string(&config).with_context(|| format!("cannot read {}", config.display()))?;
-            let mut doc: toml_edit::DocumentMut = text.parse().with_context(|| format!("{} is not TOML", config.display()))?;
+            // A profile's mode is in its own file: setting the main one would
+            // change every profile that leaves its mode to the main policy.
+            let file = config::policy_file(&config, cli.profile.as_deref())?;
+            let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let mut doc: toml_edit::DocumentMut = text.parse().with_context(|| format!("{} is not TOML", file.display()))?;
             doc["mode"] = toml_edit::value(mode.as_str());
-            std::fs::write(&config, doc.to_string())?;
-            println!("{mode}");
+            std::fs::write(&file, doc.to_string())?;
+            match &cli.profile {
+                Some(name) => println!("{name}: {mode}"),
+                None => println!("{mode}"),
+            }
         }
         Command::Log { decision, agent, by, since, json, follow } => {
             log::show(&log, &log::Filter { decision, agent, by, since, json, follow })?;

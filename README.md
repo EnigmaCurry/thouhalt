@@ -458,7 +458,9 @@ policy    = "developer.toml"
 
 The first profile that fits an agent is its policy; an agent none fits has
 the main one. A profile's file is a whole policy, which may leave `mode` and
-`[classifier]` to the main one. Who an agent is, is what its launcher says of
+`[classifier]` to the main one. `thouhalt mode observe --profile NAME`
+sets that profile's own mode, in its file; without `--profile` it sets the
+main one, which every profile that leaves out `mode` follows. Who an agent is, is what its launcher says of
 it (`THOUHALT_AGENT`, `THOUHALT_SANDBOXED=1`), not what the agent says: it
 cannot change the environment of the program that runs it.
 

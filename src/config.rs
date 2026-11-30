@@ -330,6 +330,19 @@ impl Set {
     }
 }
 
+/// The file that holds a profile's policy (the main one for none), by its
+/// name in the main policy.
+pub fn policy_file(path: &Path, profile: Option<&str>) -> Result<PathBuf> {
+    let Some(name) = profile else { return Ok(path.to_path_buf()) };
+    let main = Config::load(path)?;
+    let profile = main
+        .profiles
+        .iter()
+        .find(|profile| profile.name == name)
+        .ok_or_else(|| anyhow::anyhow!("no profile \"{name}\" in the policy"))?;
+    Ok(path.parent().unwrap_or(Path::new(".")).join(&profile.policy))
+}
+
 fn default_mode() -> Mode {
     Mode::Observe
 }
@@ -439,6 +452,12 @@ mod tests {
         assert_eq!(set.named(Some("construct")).unwrap().mode, Mode::Enforce);
         assert!(set.named(Some("nobody")).is_err());
         assert_eq!(set.named(None).unwrap().profile, None);
+
+        // A profile's mode is set in its own file, not the main one.
+        let main = dir.join("config.toml");
+        assert_eq!(policy_file(&main, None).unwrap(), main);
+        assert_eq!(policy_file(&main, Some("construct")).unwrap(), dir.join("construct.toml"));
+        assert!(policy_file(&main, Some("nobody")).is_err());
 
         // A profile's file with profiles of its own is refused.
         std::fs::write(dir.join("fleet.toml"), "[[profile]]\nname = \"x\"\npolicy = \"y.toml\"\n").unwrap();
