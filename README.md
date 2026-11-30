@@ -1,6 +1,6 @@
 # thouhalt
 
-> Think freely. Act rashly, and thou halt.
+> Think freely, but act not rashly, lest thou halt.
 
 A second opinion on every tool call your coding agent makes, before it runs.
 [VISION.md](VISION.md) is where this is going. This file says what is built.
